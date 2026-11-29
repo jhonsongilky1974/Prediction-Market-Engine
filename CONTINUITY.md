@@ -5004,6 +5004,39 @@ Registra el cierre Git del PR #22, un cambio **exclusivamente documental**. §0.
 
 ---
 
+## 0.56 CIERRE FORMAL DEL PR #23: contrato de congelado y verificación de PR-6a (2026-11-29)
+
+Registra el cierre Git del PR #23, un cambio **exclusivamente documental**. §0.38–§0.55 se conservan sin modificar.
+
+### PR y merge
+
+- **PR #23**: "docs: clarify PR-6a freeze and verification contract" — https://github.com/jhonsongilky1974/Prediction-Market-Engine/pull/23
+- **Fusionado en `main` el 29 de noviembre de 2026 a las 18:21:08 UTC.**
+- **Commit de fusión**: `840372370f2a46247f11db56764a2a044a90f531`. **Commit revisado**: `ac1be4b9c2ce3a776b5a63ba911f6ab0a844939a`.
+- **Alcance del merge**: exclusivamente documental, limitado a §8.2 de `ARTIFACT_STORAGE_DECISION.md` (**+113 −31**). El árbol de la fusión **coincide con el del commit revisado**.
+- **Cierre local verificado**: `main` local avanzó por fast-forward y quedó en 0/0 frente a `origin/main`.
+
+### Qué precisa el contrato
+
+- **El esquema requerido son 12 objetos.**
+- **El origen se lee en solo lectura**, con el efecto permitido sobre `-shm` en WAL.
+- **La espera por bloqueos es de 60 segundos por defecto**, sin límite total.
+- **El acta** y la **publicación sin sobrescritura** quedan precisadas.
+- **Si `freeze` devuelve 4, ese destino no se usa en el flujo gobernado, aunque `verify` devuelva 0.** Se repite en un destino nuevo.
+
+### Validación
+
+- **El diff se revisó y `git diff --check` salió limpio.**
+- **No se ejecutaron pruebas del proyecto** para el PR documental ni al sincronizar `main`.
+
+### Estado operativo
+
+- **La fusión no autoriza implementar PR-6a ni PR-6b.**
+- **Tampoco autoriza usar datos reales, registrar un `SNAPSHOT_FROZEN` real ni iniciar entrenamiento.**
+- **`ELEGIBLE` y el Tramo 5A siguen BLOQUEADOS.**
+
+---
+
 ## 0. CIERRE FORMAL DE FASE 2 (2026-07-26)
 
 **Fase 2 queda declarada oficialmente cerrada.** Los 13 pasos de
