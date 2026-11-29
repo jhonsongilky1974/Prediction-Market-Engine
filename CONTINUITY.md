@@ -4970,6 +4970,40 @@ Son dos ejecuciones distintas, sobre estados distintos de las pruebas:
 
 ---
 
+## 0.55 CIERRE FORMAL DEL PR #22: decisiones D13 y D19 para PR-6 (2026-11-29)
+
+Registra el cierre Git del PR #22, un cambio **exclusivamente documental**. §0.38–§0.54 se conservan sin modificar.
+
+### PR y merge
+
+- **PR #22**: "docs: record D13 and D19 decisions for PR-6" — https://github.com/jhonsongilky1974/Prediction-Market-Engine/pull/22
+- **Fusionado en `main` el 29 de noviembre de 2026 a las 16:42:19 UTC.**
+- **Commit de fusión**: `b77164e8033f925b526afbd3e42c835b5a094d6a`. **Commit revisado**: `5643c82f7157924a818ca369ad9ebc95b1fa14fa`.
+- **Alcance del merge**: exclusivamente documental, `ARTIFACT_PACKAGE_SPEC.md` (**+1 −1**) y `ARTIFACT_STORAGE_DECISION.md` (**+340 −6**). El árbol de la fusión **coincide con el del commit revisado**.
+
+### Qué queda documentado
+
+- **D13 y D19 quedaron documentadas.**
+- **PR-6a** cubre congelar y verificar una copia consistente de SQLite y su acta.
+- **PR-6b** cubre el flujo gobernado de tenis y la publicación del manifiesto.
+
+### Validación
+
+- **`tests/unit/test_artifact_package.py`: 509 pruebas aprobadas antes del commit documental.**
+- **No se ejecutaron pruebas al sincronizar `main`.**
+
+### Referencias históricas desactualizadas
+
+§0.54 se conserva intacta, pero la rama `feat/pr-5-snapshot-resolution`, que allí figura como existente, **ya fue eliminada en local y en `origin`**.
+
+### Estado operativo
+
+- **La fusión no autoriza implementar PR-6a ni PR-6b.**
+- **Tampoco autoriza registrar un `SNAPSHOT_FROZEN` real ni iniciar entrenamiento.**
+- **`ELEGIBLE` y el Tramo 5A siguen BLOQUEADOS.**
+
+---
+
 ## 0. CIERRE FORMAL DE FASE 2 (2026-07-26)
 
 **Fase 2 queda declarada oficialmente cerrada.** Los 13 pasos de
