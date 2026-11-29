@@ -161,6 +161,53 @@ Esto no desbloquea `ELEGIBLE` (sigue exigiendo una carga segura separada), no ca
 comprobaciones de `BASE_TRAINED`/`CALIBRATOR_TRAINED` y su fusión no autoriza registrar ningún
 `SNAPSHOT_FROZEN` real.
 
+## Congelar y verificar una copia de la base (PR-6a)
+
+Contrato: `ARTIFACT_STORAGE_DECISION.md` §8.2. Uso manual, nunca desde un LaunchAgent:
+
+```bash
+python scripts/freeze_training_db.py freeze --source ORIGEN --dest /ruta/absoluta/nueva
+```
+
+```bash
+python scripts/freeze_training_db.py verify --dest /ruta/absoluta
+```
+
+- **Congelar datos reales exige una autorización aparte.** Esta herramienta no entrena, no publica en
+  el almacén, no registra nada en el libro y no desbloquea `ELEGIBLE` ni el Tramo 5A.
+- **El destino** no debe existir, su directorio padre sí, debe estar fuera del repositorio y es
+  **privado y de uso exclusivo** mientras dura `freeze`. Queda con `frozen.db` (0444, un enlace) y
+  `freeze_record.json`, y nada más: no lo abras con un explorador que cree archivos (`.DS_Store` hace
+  fallar `verify`).
+- **El origen** se abre solo en `mode=ro`. En WAL, SQLite puede crear o modificar su `-shm`. Un diario
+  pendiente de recuperar o un WAL sin `-wal` hacen fallar la herramienta, que no los recupera.
+- `--lock-wait-seconds` (60 por omisión) acota **solo la espera por bloqueos**. No hay límite total; en
+  modo `delete` los escritores esperan mientras dura la copia.
+
+| Código | `freeze` | `verify` |
+|---|---|---|
+| 0 | Congelado completo | Copia y acta coherentes |
+| 2 | Rechazado, sin copia publicada | Cualquier incumplimiento |
+| 4 | Fallo posterior a publicar la copia que `freeze` logra reportar | No aplica |
+
+**Si no recibes un código 0 de `freeze`, no uses ese destino en el flujo gobernado, aunque `verify`
+devuelva 0.** Da igual que devolviera 2 o 4, que se propagara una excepción o una interrupción, o que
+no te llegara ningún código. Repite en un destino nuevo y usa la copia de una ejecución cuyo código 0
+hayas recibido. `verify` no puede saber con qué código terminó la ejecución original.
+
+El código 4 corresponde a los fallos posteriores a publicar la copia que `freeze` logra reportar. Una
+interrupción antes de publicarla se propaga sin código garantizado; una que la herramienta ya no
+capture, o una terminación no capturable (`SIGKILL`, `SIGTERM`, corte de energía), no garantiza
+limpieza, estado final ni código, y puede dejar el acta presente.
+
+La herramienta solo retira lo que ella creó: lo que no pueda confirmar como propio se conserva y se
+informa. La excepción son `frozen.db-journal`, `-wal` y `-shm`, que crea SQLite: se retiran por nombre
+solo dentro de su propio directorio temporal. Estas comprobaciones no son atómicas y no protegen
+frente a otro proceso que escriba en el destino. No borra copias publicadas ni genera actas para una
+copia huérfana. Retirar un destino es
+una acción manual. **La copia es privada y local: no es almacenamiento duradero** (D1 parcial, D11
+pendiente), y `fsync` no cambia eso.
+
 ## Test: una sola lectura
 
 `read_held_out_once` es el único acceso: exige un `ELEGIBLE_PRELIMINAR`, rechaza una segunda
