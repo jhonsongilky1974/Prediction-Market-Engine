@@ -251,46 +251,109 @@ Este apartado delimita PR-6a y PR-6b, que desarrollan D13 y D19 (decididas, ver 
 - **D13.** Se congela una copia completa y consistente de la base SQLite, no un extracto, en un destino nuevo fuera del repositorio y sin sobrescribir. La copia es privada (D2) y local: **no constituye almacenamiento duradero** (D1 parcial; D11 pendiente). El modo gobernado se activa solo de forma explícita, rechaza la base viva, también por enlace simbólico o físico, y exige una copia existente cuyo SHA-256 se verifica antes y después. Las herramientas de PR-6b no aceptan una salida sin recibo. D13 no hace obligatorio el modo gobernado (pendiente, §4).
 - **D19.** Dos PR, solo para tenis. **PR-6a** congela y verifica la copia y emite el acta, sin tocar scripts de entrenamiento. **PR-6b** añade `--db-path` y el modo gobernado a `scripts/train_tennis_model.py` y `scripts/train_tennis_calibrator.py`, emite el recibo fuera de Git y construye y publica el manifiesto. MLB queda fuera. Cada PR requiere autorización explícita y una auditoría previa de solo lectura.
 
+#### Esquema requerido (PR-6a y PR-6b)
+
+El esquema requerido son los 12 objetos que define `HISTORY_SCHEMA_SQL` (`src/storage/history_repository.py`):
+
+| Tabla | Índice | Triggers |
+|---|---|---|
+| `event_snapshots` | `idx_event_snapshots_event_captured` | `trg_event_snapshots_no_update`, `trg_event_snapshots_no_delete` |
+| `feature_snapshots` | `idx_feature_snapshots_event` | `trg_feature_snapshots_no_update`, `trg_feature_snapshots_no_delete` |
+| `event_results` | `idx_event_results_event` | `trg_event_results_no_update`, `trg_event_results_no_delete` |
+
+- **La definición de cada uno de los 12 objetos debe ser la del código:** mismo tipo, nombre, tabla asociada y texto SQL que registra SQLite al ejecutar `HISTORY_SCHEMA_SQL` en una base en memoria. La constante es la única fuente; su módulo no se modifica.
+- No basta con que exista el nombre: un trigger homónimo con otro cuerpo, o una tabla con otras columnas, se rechaza.
+- Se admiten objetos adicionales.
+- La comprobación se hace en solo lectura y nunca crea ni repara nada. PR-6a la aplica al congelar y al verificar; PR-6b, antes de usar la base. **Esto endurece el criterio R3, de PR-6b:** ya no basta con que haya tablas y triggers; se exigen los 12 objetos con su definición.
+
 #### PR-6a: copia y acta
+
+**Destino.** Es una ruta absoluta cuyo directorio padre existe. El destino no existe de ninguna forma, tampoco como enlace roto. Se resuelven los enlaces y `..`, y ni el destino ni un ancestro puede ser físicamente (dispositivo e inodo) la raíz del repositorio del código (criterio de D3). Se comprueba antes de crearlo y otra vez después; si no puede comprobarse, se rechaza. No se examinan otros árboles de trabajo.
 
 **Creación, en este orden**
 
-1. El destino es un directorio que no existe, fuera del repositorio (criterio de D3). La herramienta lo crea con permisos privados; si ya existe, termina sin tocarlo.
-2. Prepara la copia en un directorio temporal privado del mismo sistema de archivos, con la API de backup de SQLite y el origen abierto en `mode=ro`. La herramienta impone un **tiempo límite** al backup: si el origen sigue bloqueado, falla.
-3. Sobre la copia temporal fija el modo de diario `delete` y comprueba en la cabecera que no es WAL. La cierra. Comprueba integridad y tablas (`event_snapshots`, `feature_snapshots`, `event_results`) con una conexión `mode=ro`.
-4. Publica en el destino **solo el archivo principal**, como `frozen.db`, en `0444` y sin sobrescribir. Retira el temporal, de modo que la copia queda con un solo enlace físico. Los auxiliares que hayan quedado en el temporal no se publican.
-5. Exige que no exista `frozen.db-journal`, `frozen.db-wal` ni `frozen.db-shm`.
-6. Escribe el **acta** en un temporal y la publica sin sobrescribir como `freeze_record.json`, retirando el temporal. Es el último efecto.
+1. Obtiene el estado de Git (ver «Acta») y comprueba el destino. Crea el destino con permisos `0700` y, dentro, un directorio temporal privado `0700`. Si el destino ya existe, termina sin tocarlo.
+2. Prepara la copia en el temporal con la API de backup de SQLite, según «Origen» y «Espera por bloqueos».
+3. Sobre la copia temporal fija el modo de diario `delete` y comprueba en la cabecera que no es WAL. La cierra. Comprueba integridad y esquema requerido, y cuenta las filas, con una conexión `mode=ro`.
+4. Deja la copia en `0444` y la sincroniza con `fsync`.
+5. La publica como `frozen.db` con un enlace que no sobrescribe, y retira el directorio temporal con todo su contenido: los auxiliares que hayan quedado en él no se publican. Sincroniza el destino y su padre, y comprueba que la copia tiene un solo enlace físico y que no existe `frozen.db-journal`, `frozen.db-wal` ni `frozen.db-shm`.
+6. Escribe el acta en un temporal creado en exclusiva, la sincroniza, la publica como `freeze_record.json` con un enlace que no sobrescribe, retira su temporal y sincroniza el destino.
 
-**Contenido de la copia.** Incluye las transacciones **confirmadas** antes del backup, también las que sigan solo en el WAL sin consolidar. **No incluye** transacciones sin confirmar. Si el origen no se puede abrir en `mode=ro` (por ejemplo, una base en WAL sin archivos auxiliares), la herramienta falla: no lo abre en escritura.
+Nunca se publica renombrando. `fsync` no garantiza durabilidad física ni cambia que la copia local no sea duradera.
 
-El acta es JSON canónico y contiene `schema_version`, `document_type`, `db_sha256`, tamaño, `frozen_at_utc`, método, versión de SQLite, resultado de integridad, filas por tabla, `git_commit` y `git_tree_clean`. Sin rutas.
+**Origen.** Se abre únicamente con una URI `file:` y `mode=ro`, sin `immutable` ni `nolock`. No se reintenta en modo escritura, no se ejecuta `journal_mode` ni `checkpoint` sobre él y no se recupera ni se retira un diario pendiente. Si SQLite no puede leerlo así (por ejemplo, una base en WAL sin su archivo `-wal`, o un diario pendiente de recuperar), la herramienta termina con código 2. La recuperación es una acción externa a la herramienta.
 
-**Copia completa e incompleta.** La copia está completa solo si existe un acta válida: JSON canónico de lectura estricta cuyo hash, tamaño y filas coinciden con `frozen.db`. Sin ella está incompleta: el modo gobernado y el publicador la rechazan.
+La herramienta no escribe el archivo principal del origen, su `-wal` ni su diario. **En un origen WAL, SQLite puede crear o modificar su `-shm`**, y ese efecto se admite. Otros procesos pueden cambiar cualquiera de esos archivos mientras tanto.
+
+**Contenido de la copia.** Incluye las transacciones **confirmadas** antes del backup, también las que sigan solo en el WAL sin consolidar. **No incluye** transacciones sin confirmar.
+
+**Espera por bloqueos.** Máximo de 60 s por omisión, ajustable con `--lock-wait-seconds` (número finito y positivo).
+
+- El origen se abre sin espera propia (`timeout=0`) y se copia en un solo paso (`pages=-1`), con 0,1 s entre reintentos. Un backup por tramos puede reiniciarse indefinidamente ante escrituras concurrentes.
+- Se mide con un reloj monótono desde justo antes de llamar a `backup`. En cada aviso de progreso, si el estado es ocupado (5) o bloqueado (6) y se ha alcanzado el máximo, se aborta. Un paso terminado nunca se aborta.
+- Cualquier otro error falla de inmediato.
+- Al vencer se cierran las conexiones; se retiran el temporal, sus auxiliares y el destino creado por esa ejecución si queda vacío; no se toca el origen ni nada preexistente; código 2. Si la limpieza falla, se informa lo que queda.
+- **No se promete un límite total de ejecución.** Una copia en curso no se interrumpe por este plazo. En modo `delete`, los escritores esperan mientras dura.
+
+**Acta.** `freeze_record.json` tiene exactamente estas claves:
+
+| Clave | Regla |
+|---|---|
+| `schema_version` | entero `1` |
+| `document_type` | `"sqlite_freeze_record"` |
+| `method` | `"sqlite_backup_api"` |
+| `sqlite_version` | texto `N.N.N` |
+| `db_size_bytes` | entero positivo: bytes de `frozen.db` |
+| `db_sha256` | 64 hexadecimales en minúsculas: SHA-256 de `frozen.db` |
+| `integrity_check` | `"ok"`, solo si `PRAGMA integrity_check` devuelve esa única fila |
+| `table_rows` | objeto de nombre de tabla a entero mayor o igual que 0, con todas las tablas cuyo nombre no empieza por `sqlite_`; incluye las tres del esquema requerido |
+| `frozen_at_utc` | `AAAA-MM-DDTHH:MM:SS.ffffffZ`, leído justo después de que `backup` termine con éxito |
+| `git_commit` | 40 hexadecimales en minúsculas: `HEAD` del repositorio del código |
+| `git_tree_clean` | booleano |
+
+- Se serializa con `canonical_json` de la gobernanza: claves ordenadas, sin espacios, ASCII, sin `NaN` ni infinitos y **sin salto de línea final**. Sin rutas.
+- La lectura es estricta: rechaza claves duplicadas, números decimales y booleanos donde se exige un entero, y exige que los bytes sean idénticos a la forma canónica. Máximo de 65536 bytes inclusive, comprobado antes de analizar.
+- Se cuentan todas las tablas, no solo las del flujo, porque D13 exige una copia completa. Las reservadas las gestiona SQLite. Los recuentos no prueban el contenido: eso lo hace el SHA-256.
+- El estado de Git se obtiene antes de crear el destino, sin variables de entorno que redirijan el repositorio y sin bloqueos opcionales (`status --porcelain --untracked-files=all`). Un árbol sucio se registra como `false` y no se rechaza. Si Git no está disponible o falla una consulta, código 2. `git_tree_clean` es informativo: un archivo marcado `assume-unchanged` no aparece.
+
+**Copia completa e incompleta.** La copia está completa solo si existe un acta válida que coincide en hash, tamaño y recuentos con `frozen.db`. Sin ella está incompleta: el modo gobernado y el publicador la rechazan. Una ejecución que termina con un código distinto de 0 no ha tenido éxito, aunque los archivos que deje parezcan completos.
 
 | Situación | Efecto |
 |---|---|
-| Fallo antes de publicar la copia | Se retiran los temporales y el destino vacío creado por esa ejecución; código 2 |
-| Copia publicada y falla el acta | La copia queda intacta; no se borra ni se modifica; no hay `freeze_record.json`; código 4 y aviso de copia incompleta |
-| Muerte del proceso tras publicar la copia | Mismo estado; puede quedar un temporal del acta, que no se acepta |
+| Fallo antes de enlazar `frozen.db` | Se retiran los temporales y el destino vacío creado por esa ejecución; código 2 |
+| Fallo después de enlazar `frozen.db` y antes de enlazar el acta, sin colisión de nombre | La copia queda intacta; no se borra ni se modifica; no hay `freeze_record.json`; código 4 y aviso de copia incompleta |
+| Falla el enlace del acta porque `freeze_record.json` ya está ocupado | La copia queda intacta; el archivo ajeno se conserva sin modificarlo ni retirarlo; código 4 y aviso de que esta ejecución no publicó su acta |
+| Fallo después de enlazar el acta, con retirada del acta lograda | La copia queda intacta y sin `freeze_record.json`; código 4 y aviso de copia incompleta |
+| Fallo después de enlazar el acta, sin poder retirarla | Código 4; se informa qué quedó (copia, acta y temporales); **no se declara éxito** |
+| Muerte del proceso tras enlazar la copia | Sin garantía sobre lo que queda: la copia y, según el momento, el acta o un temporal |
 | Reintento sobre el mismo destino | Rechazado, código 2, sin cambiar nada |
 | Reintento correcto | Con un destino nuevo, que genera copia y acta nuevas |
 
+**Solo se puede retirar un acta que esta misma ejecución haya enlazado.**
+
+**Regla operativa ante un código 4.** Si `freeze` devuelve 4, ese destino **no se usa para el flujo gobernado, aunque `verify` devuelva 0**. Se repite `freeze` en un destino nuevo y se usa la copia de una ejecución que devuelva 0. `verify` comprueba los archivos presentes: **no puede inferir el código de salida de la ejecución original**. Esta regla obliga a quien opera; no añade ningún marcador ni ningún requisito de implementación a PR-6b.
+
 La herramienta no genera un acta para una copia ya huérfana: no puede reconstruir el momento ni el origen del congelado. Retirar una copia incompleta es una acción manual del propietario. La herramienta no borra copias publicadas (D10) ni las declara duraderas (D1, D11).
 
-**Verificación.** No escribe, no repara y no convierte.
+**Permisos y contenido.** `0444` y un solo enlace físico se exigen a `frozen.db`; al acta no. El directorio final contiene exactamente dos archivos: `frozen.db` y `freeze_record.json`.
 
-1. Rechaza si existe algún auxiliar de `frozen.db`.
-2. Antes de abrir SQLite, valida el acta, el hash, el tamaño y que la cabecera no sea WAL.
-3. Abre con `mode=ro`, comprueba integridad, tablas y filas, y cierra.
-4. Exige que los bytes y el listado del directorio sean idénticos a los del inicio, tanto si la verificación pasa como si falla.
+**Verificación.** No escribe, no repara y no convierte. Devuelve **0** solo si se cumple todo lo siguiente, en este orden:
+
+1. El destino es un directorio real que contiene exactamente esos dos archivos, ambos regulares. Cualquier auxiliar, temporal o archivo ajeno lo incumple.
+2. Antes de abrir SQLite: `frozen.db` está en `0444` con un solo enlace; el acta es válida; coinciden el tamaño y el SHA-256; y la cabecera no es WAL.
+3. Con `mode=ro`: integridad, esquema requerido y recuentos. Cierra.
+4. Los bytes, el listado del directorio y los metadatos de ambos archivos (tipo, permisos, dispositivo, inodo, número de enlaces, tamaño, `mtime` y `ctime`) son idénticos a los del inicio, tanto si la verificación pasa como si falla. **`atime` queda fuera de la comparación.**
+
+Devuelve **2** ante cualquier incumplimiento, falta, archivo no legible o argumento inválido. Nunca devuelve 4. Los errores inesperados se propagan.
+
+**`verify` comprueba consistencia, no el éxito ni la durabilidad de una publicación anterior.** Si una ejecución terminó con código 4 sin poder retirar el acta y en el destino quedan solo los dos archivos y son coherentes, `verify` puede devolver 0.
 
 El permiso `0444` es una protección contra descuidos. Ni él ni el hash anterior y posterior demuestran que una conexión fuera de solo lectura: eso lo fija el modo de apertura.
 
 #### PR-6b: `--db-path` y modo gobernado
 
 - Sin `--db-path`, el comportamiento no cambia.
-- `--db-path` exige un archivo existente con el esquema completo; si no, termina sin crear ni modificar nada. **Fuera del modo gobernado no produce recibo y no habilita ningún entrenamiento real.**
+- `--db-path` exige un archivo existente con el esquema requerido; si no, termina sin crear ni modificar nada. **Fuera del modo gobernado no produce recibo y no habilita ningún entrenamiento real.**
 - El modo gobernado se activa con `--governed` y exige `--db-path`, `--freeze-record`, `--cutoff-utc`, `--prereg-id`, `--ledger` y `--attempt-dir`; el calibrador exige además `--candidate-registry`.
 - Rechaza: una copia incompleta; el mismo archivo que la base viva (dispositivo e inodo); enlaces simbólicos; más de un enlace físico; rutas dentro del repositorio; archivos auxiliares; y un SHA-256 distinto del acta. También `--models-dir`, fracciones no estándar y mínimos inferiores a la política.
 - Exige el árbol de Git limpio, incluidos los archivos sin seguimiento. Es una condición sobre el **código**; los archivos de gobierno se comprueban aparte.
@@ -301,7 +364,7 @@ El permiso `0444` es una protección contra descuidos. Ni él ni el hash anterio
 - Siempre que se pase `--db-path`, gobernado o no, y en el publicador, la base se abre mediante un adaptador nuevo que hereda de `HistoryRepository` sin modificar su módulo.
 - El adaptador **no llama a la inicialización del padre**: no ejecuta el esquema, no crea triggers ni migra. Cada conexión usa una URI `file:` con `mode=ro`, construida desde la ruta resuelta y escapada. No usa `immutable=1`, que haría ignorar bloqueos y diarios.
 - `batch_write` falla en el adaptador, porque la versión heredada abre su propia conexión de escritura.
-- Antes de usarlo se rechazan las copias en WAL y los archivos auxiliares, y se comprueba el esquema en solo lectura.
+- Antes de usarlo se rechazan las copias en WAL y los archivos auxiliares, y se comprueba el esquema requerido en solo lectura.
 - Depende del método privado `_connect`; una prueba fija que todos los métodos de escritura fallan.
 - El hash anterior y posterior se mantiene como comprobación de que los bytes no cambiaron.
 
@@ -447,6 +510,8 @@ PR-6a no contiene código de publicación.
 
 Todos con datos sintéticos y recursos temporales.
 
+**Entrega que cubre cada criterio.** PR-6a: R8 a R17, A1, A2a, A2b, A3a, A4, A5, A6a y A7 a A17. PR-6b: C1 a C11, S1 a S9, L1 a L9, G1 a G15, R1 a R7, A3b y A6b.
+
 **Corte temporal**
 
 | ID | Caso | Resultado esperado |
@@ -517,30 +582,46 @@ Todos con datos sintéticos y recursos temporales.
 |---|---|---|
 | R1 | Apertura y reconstrucción con permisos `0444` y `0644` | Bytes y listado idénticos |
 | R2 | Cada método de escritura, incluido `batch_write` | Falla; bytes iguales |
-| R3 | Base sin tablas, o sin triggers | Falla; no se crea nada |
+| R3 | Base a la que falta cualquiera de los 12 objetos del esquema requerido, o con alguno de definición distinta | Falla; no se crea ni se repara nada |
 | R4 | Ruta inexistente | Falla; no se crea |
 | R5 | Copia en WAL o con auxiliares | Rechazada antes de abrir SQLite; archivos intactos |
 | R6 | Misma copia con el adaptador y con `HistoryRepository` | Mismo dataset |
 | R7 | Ruta con espacios, `?` y `#` | Abre el archivo pedido |
-| R8 | Verificación de PR-6a, correcta y fallida | Bytes y listado idénticos |
+| R8 | Verificación de PR-6a, correcta y fallida, también con `atime` distinto | Bytes, listado y metadatos comparados idénticos; `atime` no se compara |
 | R9 | Origen en WAL con una transacción **confirmada** que sigue solo en el WAL | La copia la incluye, no es WAL y no tiene auxiliares |
 | R10 | Origen en WAL y en `delete` con una transacción **sin confirmar** abierta, sin bloqueo exclusivo en `delete` | La copia incluye lo confirmado y excluye lo no confirmado |
-| R11 | Origen en `delete` con una transacción exclusiva que no se libera | Falla al vencer el tiempo límite; no queda destino |
+| R11 | Origen en `delete` con un bloqueo exclusivo que dura más que la espera máxima, con reloj inyectado | Código 2 al vencer; limpieza; no queda destino; origen intacto |
 | R12 | Origen que no se puede abrir en `mode=ro` | Falla sin publicar y sin abrirlo en escritura |
+| R13 | Bloqueo liberado antes del máximo, y paso que termina cuando el reloj ya lo ha superado | La copia termina |
+| R14 | Escenario controlado en `delete`: un escritor activo confirma cinco transacciones, una en cada uno de los cinco primeros avisos de ocupado, y readquiere el bloqueo exclusivo salvo tras la última; reloj por debajo del máximo | La copia termina e incluye las cinco. No promete terminar con cualquier carga |
+| R15 | Origen con un diario pendiente de recuperar | Código 2; origen y diario intactos |
+| R16 | Registro de todas las conexiones al origen | Solo URI con `mode=ro`; ningún reintento en escritura |
+| R17 | Prueba controlada: origen en WAL con su `-wal`, exista o no el `-shm`, **sin escritor concurrente** | La herramienta no cambia el archivo principal ni el `-wal`; SQLite puede crear o modificar el `-shm` |
 
 **Copia y acta**
 
 | ID | Caso | Resultado esperado |
 |---|---|---|
-| A1 | Éxito | Copia y acta; la verificación pasa; un solo enlace físico |
-| A2 | Fallo al escribir, sincronizar o publicar el acta | Copia intacta, sin `freeze_record.json`, código 4 |
-| A3 | Usar la copia de A2 | Verificación, modo gobernado y publicador la rechazan sin cambiarla |
-| A4 | Reintento sobre el mismo destino | Código 2; mismos bytes e inodo; no aparece acta |
+| A1 | Éxito | Exactamente dos archivos; copia en `0444` con un solo enlace físico; `verify` devuelve 0 |
+| A2a | Fallo al escribir, sincronizar, enlazar o retirar temporales tras enlazar la copia, sin colisión de nombre y con limpieza lograda (incluida la retirada del acta si esta ejecución ya la había enlazado) | Copia intacta, sin `freeze_record.json`, código 4 |
+| A2b | Fallo tras enlazar el acta y no se puede retirar | Código 4; se informa qué quedó; no se declara éxito |
+| A3a | `verify` sobre la copia de A2a | Código 2 sin cambiar nada |
+| A3b | Modo gobernado y publicador sobre la copia de A2a | La rechazan sin cambiarla |
+| A4 | Reintento sobre el mismo destino | Código 2; mismos bytes e inodo; no aparece nada nuevo |
 | A5 | Reintento con destino nuevo | Éxito; la copia incompleta no cambia |
-| A6 | Proceso terminado entre la copia y el acta | Igual que A3 y A4 |
-| A7 | Acta truncada, no canónica o que no coincide con la copia | Rechazada |
-| A8 | Acta sin copia | Rechazada; el reintento sobre ese destino también |
-| A9 | Fallo antes de publicar la copia | No queda destino; reintentar en él funciona |
+| A6a | Proceso terminado entre la copia y el enlace del acta | `verify` devuelve 2; el reintento sobre ese destino, 2 |
+| A6b | Modo gobernado y publicador en el estado de A6a | La rechazan sin cambiarla |
+| A7 | Acta truncada, no canónica, con claves duplicadas, de más o de menos, de más de 65536 bytes, o que no coincide con la copia | `verify` devuelve 2 |
+| A8 | Acta sin copia | `verify` devuelve 2; el reintento sobre ese destino, también |
+| A9 | Fallo antes de enlazar la copia, con limpieza lograda | No queda destino; reintentar en él funciona |
+| A10 | Destino dentro del repositorio, directo o a través de un enlace | Código 2; no se crea nada |
+| A11 | Destino existente (directorio vacío, archivo, enlace o enlace roto) y colisión al enlazar un archivo | No se reemplaza nada. Si la colisión es al enlazar el acta, con `frozen.db` ya publicada: la copia y el archivo ajeno se conservan sin cambios; código 4 y aviso de que esta ejecución no publicó su acta |
+| A12 | Archivo ajeno, auxiliar o temporal en el destino | `verify` devuelve 2 |
+| A13 | `frozen.db` sin `0444`, con dos enlaces o sustituido por un enlace simbólico | `verify` devuelve 2 |
+| A14 | Git no disponible o consulta fallida | Código 2; no se crea nada |
+| A15 | Árbol sucio | Éxito con `git_tree_clean` falso |
+| A16 | Falta un objeto del esquema requerido, o su definición es distinta, al congelar o al verificar | Código 2 |
+| A17 | Base con tablas ajenas al flujo | Figuran en `table_rows` |
 
 #### Requisitos sin respaldo en el código actual
 
@@ -558,7 +639,7 @@ Todos con datos sintéticos y recursos temporales.
 | 10 | «Fuera del repositorio» como en D3 | La función es privada del módulo del almacén | Duplicarla o exponerla amplía los archivos tocados |
 | 11 | Rechazar la base viva | Solo se conoce `DB_PATH` de este árbol | No detecta copias manuales ni bases de otros árboles; exigir el acta lo mitiga |
 | 12 | Validación exacta del calibrador | El entrenador filtra sin exigir todos los identificadores | La garantía existe solo a través del script gobernado |
-| 13 | Copia desde un origen en WAL o bloqueado | En una sonda sintética: la copia de un origen WAL queda en WAL; tras convertirla puede quedar un `-shm`; una base en WAL sin auxiliares no se abrió en `mode=ro`; un bloqueo exclusivo dejó el backup sin avanzar | Convertir, publicar solo el archivo principal e imponer un tiempo límite |
+| 13 | Copia desde un origen en WAL o bloqueado | En sondas sintéticas: la copia de un origen WAL queda en WAL; tras convertirla puede quedar un `-shm`; no se abrió en `mode=ro` una base en WAL sin su `-wal`; un backup por tramos no terminó con escrituras concurrentes; y `mode=ro` creó o modificó el `-shm` del origen | Convertir, publicar solo el archivo principal, copiar en un paso, limitar la espera por bloqueos sin prometer un límite total y admitir el efecto sobre `-shm` |
 | 14 | Evaluar respetando el corte y el recibo | El evaluador no comprueba ninguno y abre la copia con `HistoryRepository` | Queda en el pendiente «Recibo y libro» |
 
 #### Límites
@@ -570,6 +651,7 @@ Todos con datos sintéticos y recursos temporales.
 - Las funciones actuales vuelven a leer el libro y el registro candidato desde disco. Verificar antes y después no detecta un cambio revertido entre ambas lecturas, ni en esos archivos ni en la copia.
 - La garantía de vínculo es de la herramienta, no del almacén: quien pueda escribir en él puede publicar otros bytes, y el lector de PR-5 solo valida su contenido.
 - La copia y el almacén locales no son duraderos.
+- `verify` acredita que la copia y el acta son coherentes en ese momento, no que la publicación terminara con éxito ni que sea duradera.
 - Ni la aprobación de D13 y D19 ni la fusión de PR-6a o PR-6b autorizan congelar datos reales, publicar en el almacén real, registrar un `SNAPSHOT_FROZEN`, entrenar, hacer alcanzable `ELEGIBLE` ni iniciar el Tramo 5A.
 
 ---
