@@ -5035,6 +5035,42 @@ Registra el cierre Git del PR #23, un cambio **exclusivamente documental**. §0.
 - **Tampoco autoriza usar datos reales, registrar un `SNAPSHOT_FROZEN` real ni iniciar entrenamiento.**
 - **`ELEGIBLE` y el Tramo 5A siguen BLOQUEADOS.**
 
+## 0.57 CIERRE FORMAL DEL PR #24: congelado y verificación de instantáneas SQLite (PR-6a) (2026-11-29)
+
+Registra el cierre Git del PR #24, la implementación de PR-6a. §0.38–§0.56 se conservan sin modificar.
+
+### PR y merge
+
+- **PR #24**: "feat: freeze and verify SQLite training snapshots" — https://github.com/jhonsongilky1974/Prediction-Market-Engine/pull/24
+- **Fusionado en `main` el 29 de noviembre de 2026 a las 19:49:39 UTC según GitHub.**
+- **Merge commit**: `fa09ba1dccfcfabd5bc667e5a69d1b3b31259864`. **Primer padre** `102084b7082966097b99275b6fcdd8999b1a90a4` y **segundo padre** `3b9da7b43c20b7ff7b276fb284836a94ac0218b9`.
+- **Alcance del merge**: frente a su primer padre cambian **únicamente** los cinco archivos revisados (**+3124 −9**): `ARTIFACT_STORAGE_DECISION.md`, `governance/calibration/README.md`, `scripts/freeze_training_db.py`, `src/evaluation/dataset_freeze.py` y `tests/unit/test_dataset_freeze.py`. El árbol de la fusión **coincide con el del segundo padre**.
+- **Cierre local verificado**: `main` local avanzó por fast-forward hasta el merge commit y quedó en 0/0 frente a `origin/main`.
+
+### Alcance de PR-6a
+
+- **`scripts/freeze_training_db.py`** ofrece `freeze` y `verify`, con la lógica en `src/evaluation/dataset_freeze.py`, según `ARTIFACT_STORAGE_DECISION.md` §8.2.
+- **`freeze` crea una copia completa de una base SQLite** en un destino nuevo fuera del repositorio. Abre el origen en `mode=ro`, comprueba integridad y esquema, y publica la copia y su acta sin sobrescribir.
+- **`verify` comprueba la coherencia entre copia y acta** sin escribir en el destino.
+- **Códigos de salida**: `freeze` 0, 2 o 4; `verify` 0 o 2.
+- **Sin un código 0 de `freeze`, ese destino no se usa en el flujo gobernado, aunque `verify` devuelva 0.**
+- **La copia es local y no duradera.**
+
+### Validación
+
+- **Suite completa local sobre `3b9da7b43c20b7ff7b276fb284836a94ac0218b9`**, cuyo árbol es el de la fusión: **3660 aprobadas, 0 fallidas y 20 omitidas**, todas las omitidas de `tests/integration/`.
+- **Base real bloqueada, incluidos los subprocesos**: `sandbox-exec` denegando lectura de contenido y escritura en `data/engine.db*` y `data/backups/`, más una guardia sobre `sqlite3.connect` para `data/`.
+- **No hubo intentos sobre la base ni sobre un archivo de respaldo.** Hubo dos denegaciones de `git status` al listar el directorio `data/backups/`.
+- **Sin checks de CI**: el repositorio no tiene workflows y el commit revisado no mostraba ningún check ni estado.
+- **No se repitieron pruebas** al sincronizar `main` ni para este cierre.
+
+### Fuera del alcance
+
+- **PR-6b queda fuera**: no se inició y la fusión no lo autoriza.
+- **No se usaron datos reales.** Congelarlos exige una autorización aparte.
+- **No se registró ningún `SNAPSHOT_FROZEN` real.**
+- **No se inició entrenamiento.** `ELEGIBLE`, el entrenamiento real y el Tramo 5A **siguen BLOQUEADOS**.
+
 ---
 
 ## 0. CIERRE FORMAL DE FASE 2 (2026-07-26)
