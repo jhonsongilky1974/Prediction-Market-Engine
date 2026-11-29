@@ -32,7 +32,7 @@ import subprocess
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple
 
 from config.settings import PROJECT_ROOT
 from src.evaluation.calibration_verdict import (
@@ -68,9 +68,9 @@ _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 ENTRY_TYPES: Dict[str, tuple] = {
     "PREREG_SIGNED": ("prereg_id", "prereg_sha256", "signer", "git_commit_base", "signed_at"),
-    "SNAPSHOT_FROZEN": (
-        "attempt_id", "snapshot_id", "prereg_id", "manifest_path", "manifest_sha256", "db_sha256", "cutoff_utc",
-    ),
+    # El manifiesto se referencia por EXACTAMENTE uno de `manifest_path` (repositorio, comportamiento heredado) o
+    # `manifest_key` (almacén): ver `snapshot_reference`. Por eso ninguno de los dos figura en esta tupla.
+    "SNAPSHOT_FROZEN": ("attempt_id", "snapshot_id", "prereg_id", "manifest_sha256", "db_sha256", "cutoff_utc"),
     "BASE_TRAINED": (
         "attempt_id", "snapshot_id", "prereg_id", "base_model_version", "base_artifact_sha256",
         "base_metadata_sha256", "trained_at",
@@ -119,6 +119,32 @@ class HeldOutAlreadyReadError(HeldOutReadError):
 class SafeLoadRequiredError(GovernanceError):
     """La evaluación necesitaría deserializar joblib/pickle y no existe un mecanismo auditado de carga
     segura y almacenamiento duradero: se detiene sin escribir nada en el libro."""
+
+
+class ManifestUnverifiedError(GovernanceError):
+    """Uno o más manifiestos referenciados por clave NO pudieron verificarse por falta de acceso al almacén.
+
+    No es una cadena de hashes rota (`LedgerIntegrityError`) ni un blob ausente, corrupto o inválido en un
+    almacén accesible (`ManifestError`): aquí no se pudo mirar. `unverified` identifica cada entrada afectada
+    (`seq`, `attempt_id`, `manifest_key`). El mensaje solo afirma que la cadena de hashes y el prefijo con la base
+    se verificaron cuando `ledger_verified` es verdadero, es decir, cuando quien lo emite ejecutó esas comprobaciones
+    y pasaron."""
+
+    def __init__(self, unverified: Sequence[Dict[str, Any]] = (), *, reason: str = "", ledger_verified: bool = False):
+        self.unverified = tuple(dict(item) for item in unverified)
+        self.reason = reason
+        self.ledger_verified = ledger_verified
+        message = "manifiestos SIN VERIFICAR por falta de acceso al almacén"
+        if reason:
+            message += f" ({reason})"
+        if self.unverified:
+            message += ": " + "; ".join(
+                f"seq={item.get('seq')} attempt_id={item.get('attempt_id')} manifest_key={item.get('manifest_key')}"
+                for item in self.unverified
+            )
+        if ledger_verified:
+            message += ". La cadena de hashes y el prefijo con la base sí se verificaron."
+        super().__init__(message)
 
 
 # ---------------------------------------------------------------------
@@ -602,8 +628,34 @@ def _prereg_dir(repo_root: Path) -> Path:
     return Path(repo_root) / "governance" / "calibration" / "preregistrations"
 
 
+def snapshot_reference(payload: Dict[str, Any]) -> Tuple[str, Any]:
+    """Cómo referencia un `SNAPSHOT_FROZEN` su manifiesto: `("path", valor)` o `("key", clave)`.
+
+    Admite EXACTAMENTE uno de `manifest_path` o `manifest_key`: ambos o ninguno es un error (`ManifestError`). La
+    clave debe ser una cadena de 64 hexadecimales en minúsculas. El valor de la ruta se devuelve sin validar: su
+    comprobación (comportamiento heredado) la hace `load_registered_manifest`. Esta función no lee nada: no recurre
+    a ningún modo cuando el otro falla."""
+    has_path, has_key = "manifest_path" in payload, "manifest_key" in payload
+    if has_path == has_key:
+        raise ManifestError(
+            "SNAPSHOT_FROZEN admite exactamente uno de manifest_path o manifest_key: "
+            + ("vienen ambos" if has_path else "no viene ninguno")
+        )
+    if has_key:
+        key = payload["manifest_key"]
+        if not isinstance(key, str) or _HEX64.fullmatch(key) is None:
+            raise ManifestError("manifest_key debe ser una clave de 64 hexadecimales en minúsculas")
+        return "key", key
+    return "path", payload["manifest_path"]
+
+
 def load_registered_manifest(repo_root: Path, entry: Dict[str, Any]) -> Dict[str, Any]:
+    """Manifiesto de una entrada `SNAPSHOT_FROZEN` referenciada POR RUTA (comportamiento heredado, sin cambios).
+    Una entrada referenciada por clave se rechaza: se resuelve solo en el almacén, nunca por ruta."""
     payload = entry["payload"]
+    mode, _ = snapshot_reference(payload)
+    if mode != "path":
+        raise ManifestError("la entrada referencia el manifiesto por clave: se resuelve solo en el almacén, nunca por ruta")
     expected_prefix = "governance/calibration/snapshots/"
     manifest_path = payload["manifest_path"]
     if not isinstance(manifest_path, str) or not manifest_path.startswith(expected_prefix):
@@ -613,6 +665,49 @@ def load_registered_manifest(repo_root: Path, entry: Dict[str, Any]) -> Dict[str
     if resolved is None:
         raise ManifestError(f"manifest_path no seguro o inexistente: {manifest_path!r}")
     return load_manifest(resolved, payload["manifest_sha256"])
+
+
+class ManifestResolver(Protocol):
+    """Resuelve el manifiesto de una entrada `SNAPSHOT_FROZEN` (validado y con su hash comprobado)."""
+
+    def resolve(self, entry: Dict[str, Any]) -> Dict[str, Any]: ...
+
+
+class KeyManifestResolver(Protocol):
+    """Resuelve un manifiesto por su clave en un almacén. Lanza `ManifestUnverifiedError` si no hay acceso y
+    `ManifestError` si el blob falta, está corrupto o es inválido."""
+
+    def resolve_key(self, manifest_key: str) -> Dict[str, Any]: ...
+
+
+def describe_unverified(entry: Dict[str, Any]) -> Dict[str, Any]:
+    payload = entry.get("payload") if isinstance(entry.get("payload"), dict) else {}
+    return {"seq": entry.get("seq"), "attempt_id": payload.get("attempt_id"), "manifest_key": payload.get("manifest_key")}
+
+
+class LedgerManifestResolver:
+    """Despacha por la FORMA de la entrada: una referencia por ruta se resuelve solo en el repositorio (comportamiento
+    heredado) y una por clave solo con el resolutor del almacén. Nunca se recurre al otro modo si la resolución falla.
+    Sin resolutor del almacén, una entrada por clave queda sin verificar (`ManifestUnverifiedError`)."""
+
+    def __init__(self, repo_root: Path, key_resolver: Optional[KeyManifestResolver] = None) -> None:
+        self._repo_root = Path(repo_root)
+        self._key_resolver = key_resolver
+
+    def resolve(self, entry: Dict[str, Any]) -> Dict[str, Any]:
+        payload = entry["payload"]
+        mode, value = snapshot_reference(payload)
+        if mode == "path":
+            return load_registered_manifest(self._repo_root, entry)
+        sha = payload.get("manifest_sha256")
+        if not isinstance(sha, str) or _HEX64.fullmatch(sha) is None or sha != value:
+            raise ManifestError("en el modo por clave, manifest_sha256 es obligatorio e igual a manifest_key")
+        if self._key_resolver is None:
+            raise ManifestUnverifiedError([describe_unverified(entry)], reason="no se configuró acceso al almacén")
+        try:
+            return self._key_resolver.resolve_key(value)
+        except ManifestUnverifiedError as exc:
+            raise ManifestUnverifiedError([describe_unverified(entry)], reason=exc.reason) from None
 
 
 def _attempt_is_closed(entries: Sequence[Dict[str, Any]], attempt_id: str) -> bool:
@@ -628,11 +723,15 @@ def register_entry(
     recorded_at: str,
     repo_root: Path = PROJECT_ROOT,
     models_dir: Optional[Path] = None,
+    resolver: Optional[ManifestResolver] = None,
 ) -> Dict[str, Any]:
     """Añade al libro una entrada de tipo PREREG_SIGNED, SNAPSHOT_FROZEN, BASE_TRAINED,
     CALIBRATOR_TRAINED o ATTEMPT_ABANDONED tras verificar sus invariantes. BASE_TRAINED y
     CALIBRATOR_TRAINED exigen `models_dir` explícito y verifican sidecar y artefacto (sin
-    deserializar). Los veredictos y las lecturas del test solo los emite `evaluate_attempt`."""
+    deserializar). Los veredictos y las lecturas del test solo los emite `evaluate_attempt`.
+    `resolver` resuelve los manifiestos de instantánea (por ruta, comportamiento heredado, o por clave en el
+    almacén); sin él solo se resuelven los referenciados por ruta."""
+    resolver = LedgerManifestResolver(repo_root) if resolver is None else resolver
     if entry_type in _EVALUATION_ONLY_TYPES:
         raise GovernanceError(f"{entry_type} solo puede emitirlo evaluate_attempt, no registrarse a mano")
     if entry_type not in ENTRY_TYPES:
@@ -669,7 +768,7 @@ def register_entry(
         if entries_of(entries, "SNAPSHOT_FROZEN", attempt_id=payload["attempt_id"]):
             raise GovernanceError(f"el intento {payload['attempt_id']!r} ya tiene un snapshot")
         candidate = {"payload": payload}
-        manifest = load_registered_manifest(repo_root, candidate)
+        manifest = resolver.resolve(candidate)
         for key in ("snapshot_id", "prereg_id", "db_sha256", "cutoff_utc"):
             if manifest[key] != payload[key]:
                 raise ManifestError(f"el manifiesto y la entrada discrepan en {key}")
@@ -680,7 +779,7 @@ def register_entry(
                     f"el intento {earlier_id!r} sigue abierto: debe terminar en FINAL_VERDICT o ATTEMPT_ABANDONED "
                     "antes de abrir otro"
                 )
-        priors = [load_registered_manifest(repo_root, e) for e in entries_of(entries, "SNAPSHOT_FROZEN")]
+        priors = [resolver.resolve(e) for e in entries_of(entries, "SNAPSHOT_FROZEN")]
         check_attempt_allowed(manifest, priors)
 
     elif entry_type == "BASE_TRAINED":
@@ -692,7 +791,7 @@ def register_entry(
             raise GovernanceError("no existe un SNAPSHOT_FROZEN coincidente (intento, snapshot y preregistro)")
         if entries_of(entries, "BASE_TRAINED", attempt_id=payload["attempt_id"]):
             raise GovernanceError("el intento ya tiene un modelo base registrado")
-        manifest = load_registered_manifest(repo_root, snapshots[0])
+        manifest = resolver.resolve(snapshots[0])
         for key in ("base_model_version", "base_artifact_sha256", "base_metadata_sha256"):
             if manifest[key] != payload[key]:
                 raise ManifestError(f"el manifiesto y la entrada discrepan en {key} (hash inconsistente)")
@@ -915,16 +1014,34 @@ def _consistency_problem(
 # ---------------------------------------------------------------------
 
 
-def verify_registered_files(entries: Sequence[Dict[str, Any]], repo_root: Path) -> None:
+def verify_registered_files(
+    entries: Sequence[Dict[str, Any]], repo_root: Path, resolver: Optional[ManifestResolver] = None
+) -> None:
     """Cada preregistro firmado y cada manifiesto registrado deben seguir existiendo y coincidir con el
-    hash registrado (un preregistro editado tras la firma o un manifiesto sustituido se rechaza)."""
+    hash registrado (un preregistro editado tras la firma o un manifiesto sustituido se rechaza).
+
+    Los manifiestos referenciados por ruta se verifican siempre y su fallo gana sobre cualquier otro. Los
+    referenciados por clave se resuelven con `resolver`: si no hay acceso al almacén se acumulan TODOS los que
+    quedaron sin verificar y se lanza al final un único `ManifestUnverifiedError` (distinto de un blob ausente,
+    corrupto o inválido, que es `ManifestError`). Esta función no comprueba la cadena de hashes ni el prefijo, así que
+    su error no afirma nada sobre ellos."""
+    resolver = LedgerManifestResolver(repo_root) if resolver is None else resolver
     for entry in entries_of(entries, "PREREG_SIGNED"):
         prereg_id = entry["payload"]["prereg_id"]
         document = resolve_in_dir(_prereg_dir(repo_root), f"{prereg_id}.md", require_regular_file=True)
         if document is None or sha256_file(document) != entry["payload"]["prereg_sha256"]:
             raise GovernanceError(f"el preregistro {prereg_id!r} falta o fue modificado tras la firma")
+    unverified: List[Dict[str, Any]] = []
+    reasons: List[str] = []
     for entry in entries_of(entries, "SNAPSHOT_FROZEN"):
-        load_registered_manifest(repo_root, entry)  # ManifestError si falta, se alteró o es inválido
+        try:
+            resolver.resolve(entry)  # ManifestError si falta, se alteró o es inválido
+        except ManifestUnverifiedError as exc:
+            unverified.extend(exc.unverified or [describe_unverified(entry)])
+            if exc.reason and exc.reason not in reasons:
+                reasons.append(exc.reason)
+    if unverified:
+        raise ManifestUnverifiedError(unverified, reason="; ".join(reasons))
 
 
 def _git(repo_root: Path, *args: str) -> subprocess.CompletedProcess:
@@ -979,12 +1096,15 @@ def verify_against_base(
     repo_root: Path,
     base_ref: str = "origin/main",
     allowed_refs: Sequence[str] = ACCEPTED_BASE_REFS,
+    resolver: Optional[ManifestResolver] = None,
 ) -> BaseVerification:
     """Ancla principal: el libro propuesto debe EXTENDER el aceptado en `main`: el contenido de la base
     coincide byte a byte con el inicio del libro propuesto y solo se añaden entradas. Además valida la
     cadena de hashes de la base y de la propuesta, y que los archivos versionados registrados sigan íntegros.
     Cualquier fallo (sin base verificable, referencia inexistente, truncamiento, sustitución, reescritura)
-    lanza `GovernanceError`."""
+    lanza `GovernanceError`. Una cadena rota o un prefijo distinto lanzan `LedgerIntegrityError` ANTES de resolver
+    ningún manifiesto; si la cadena y el prefijo pasaron y no hay acceso al almacén para los manifiestos
+    referenciados por clave, lanza `ManifestUnverifiedError` (con `ledger_verified=True`)."""
     commit, base_bytes = read_base_ledger_bytes(repo_root, ledger_path, base_ref, allowed_refs)
     try:
         base_entries = _parse_ledger_text(base_bytes.decode("utf-8"), f"{base_ref}:ledger")
@@ -1002,7 +1122,11 @@ def verify_against_base(
         )
     if len(entries) < len(base_entries):
         raise LedgerIntegrityError("el libro propuesto tiene menos entradas que el aceptado en la base")
-    verify_registered_files(entries, repo_root)
+    try:
+        verify_registered_files(entries, repo_root, resolver)
+    except ManifestUnverifiedError as exc:
+        # La cadena de hashes y el prefijo con la base ya se comprobaron y pasaron: aquí sí se puede afirmarlo.
+        raise ManifestUnverifiedError(exc.unverified, reason=exc.reason, ledger_verified=True) from None
     return BaseVerification(
         base_ref=base_ref, base_commit=commit, base_entries=len(base_entries), total_entries=len(entries),
         base_head_seq=len(base_entries), base_head_sha256=base_entries[-1]["entry_sha256"] if base_entries else GENESIS_HASH,
