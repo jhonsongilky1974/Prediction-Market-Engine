@@ -136,6 +136,31 @@ superconjunto de los eventos previos, **≥ 30 eventos nuevos en validación y �
 total**. "Nuevo" = no figuró en el conjunto etiquetado de ningún snapshot anterior, en ningún
 papel; los eventos reutilizados no cuentan. Si no se cumple, no se permite repetir.
 
+### Referencia al manifiesto: por ruta o por clave
+
+Una entrada `SNAPSHOT_FROZEN` referencia su manifiesto con **exactamente uno** de `manifest_path`
+(heredado: archivo del repositorio) o `manifest_key` (SHA-256 del blob en el almacén de artefactos).
+Ambos o ninguno es un error. Una referencia por clave se resuelve **solo en el almacén** y una por
+ruta **solo en el repositorio**: si falla, no se recurre al otro modo. En modo clave,
+`manifest_sha256` es obligatorio y debe ser igual a `manifest_key`.
+
+El blob se lee con `--store-from-environment` (almacén local de solo lectura de
+`PME_ARTIFACT_STORE_ROOT`; no escribe en él) y se exige, por este orden: tamaño ≤ 262144 bytes
+(inclusive), comprobado **antes** de analizar; que el SHA-256 de los bytes recibidos sea la clave;
+ASCII; análisis estricto (sin claves JSON duplicadas, `NaN` ni `Infinity`); manifiesto válido; y que
+los bytes coincidan byte por byte con `manifest_bytes()`. Estas exigencias solo rigen en modo clave.
+
+Tres fallos distintos: **cadena rota** (`LedgerIntegrityError`, código 2); **blob ausente, corrupto
+o inválido** en un almacén accesible (`ManifestError`, código 2); y **sin verificar** por falta de
+acceso al almacén (`ManifestUnverifiedError`, código 3: lista las entradas por `seq`, `attempt_id` y
+`manifest_key`, y solo afirma que la cadena y el prefijo con la base se verificaron si esas
+comprobaciones se ejecutaron y pasaron). Un resultado «sin verificar» no es una verificación
+completa ni se escribe nada en el libro.
+
+Esto no desbloquea `ELEGIBLE` (sigue exigiendo una carga segura separada), no cambia las
+comprobaciones de `BASE_TRAINED`/`CALIBRATOR_TRAINED` y su fusión no autoriza registrar ningún
+`SNAPSHOT_FROZEN` real.
+
 ## Test: una sola lectura
 
 `read_held_out_once` es el único acceso: exige un `ELEGIBLE_PRELIMINAR`, rechaza una segunda

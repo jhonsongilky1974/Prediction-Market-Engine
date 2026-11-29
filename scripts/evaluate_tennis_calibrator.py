@@ -22,14 +22,20 @@ Subcomandos:
 
 Toda entrada del libro (y todo preregistro firmado) se incorpora a `main` mediante PR revisable.
 
+Manifiestos de instantánea: una entrada SNAPSHOT_FROZEN los referencia por RUTA (`manifest_path`, comportamiento
+heredado) o por CLAVE (`manifest_key`, resuelta solo en el almacén local de solo lectura que indica
+PME_ARTIFACT_STORE_ROOT). `--store-from-environment` abre ese almacén; sin la opción, una entrada por clave queda
+SIN VERIFICAR (código 3), nunca resuelta por ruta. Esta opción no escribe en el almacén ni cambia otras comprobaciones.
+
 Códigos de salida: 0 veredicto emitido (ELEGIBLE/INCONCLUSO/RECHAZADO) o verificación correcta;
-1 veredicto ERROR; 2 violación de la gobernanza o argumento/archivo inválido (fail-closed).
+1 veredicto ERROR; 2 violación de la gobernanza o argumento/archivo inválido (fail-closed);
+3 manifiestos SIN VERIFICAR por falta de acceso al almacén (no es una cadena rota ni un blob inválido; no se escribe nada).
 
 Uso (manual, nunca desde un LaunchAgent):
     source .venv/bin/activate
-    python scripts/evaluate_tennis_calibrator.py verify-ledger [--base-ref origin/main]
-    python scripts/evaluate_tennis_calibrator.py register --type TYPE --payload FILE.json --recorded-at ISO [--models-dir DIR]
-    python scripts/evaluate_tennis_calibrator.py evaluate --attempt-id ID --db-copy PATH --models-dir DIR --recorded-at ISO
+    python scripts/evaluate_tennis_calibrator.py verify-ledger [--base-ref origin/main] [--store-from-environment]
+    python scripts/evaluate_tennis_calibrator.py register --type TYPE --payload FILE.json --recorded-at ISO [--models-dir DIR] [--store-from-environment]
+    python scripts/evaluate_tennis_calibrator.py evaluate --attempt-id ID --db-copy PATH --models-dir DIR --recorded-at ISO [--store-from-environment]
 """
 from __future__ import annotations
 
@@ -47,10 +53,12 @@ from src.evaluation.calibration_governance import (
     DEFAULT_LEDGER_PATH,
     AttemptNotAllowedError,
     GovernanceError,
+    LedgerManifestResolver,
+    ManifestResolver,
+    ManifestUnverifiedError,
     ids_sha256,
     entries_of,
     evaluate_attempt,
-    load_registered_manifest,
     register_entry,
     require_attempt_accepted_in_base,
     sha256_file,
@@ -58,17 +66,30 @@ from src.evaluation.calibration_governance import (
     verify_against_base,
 )
 from src.evaluation.calibration_verdict import SplitMetrics, Verdict
+from src.evaluation.snapshot_resolution import build_resolver, open_manifest_reader_from_environment
 from src.models.tennis_baseline import build_tennis_training_dataset, split_events_temporally
 from src.storage.history_repository import HistoryRepository
 
 NEEDS_MODELS_DIR = ("BASE_TRAINED", "CALIBRATOR_TRAINED")
+EXIT_UNVERIFIED = 3
+
+
+def _report_unverified(exc: ManifestUnverifiedError) -> int:
+    print(f"SIN VERIFICAR (fail-closed; nada se escribió en el libro por esta causa): {exc}", file=sys.stderr)
+    return EXIT_UNVERIFIED
 
 
 def run_verify_ledger(
-    ledger: Path, repo_root: Path, base_ref: str = "origin/main", allowed_refs: Sequence[str] = ACCEPTED_BASE_REFS
+    ledger: Path,
+    repo_root: Path,
+    base_ref: str = "origin/main",
+    allowed_refs: Sequence[str] = ACCEPTED_BASE_REFS,
+    resolver: Optional[ManifestResolver] = None,
 ) -> int:
     try:
-        verification = verify_against_base(ledger, repo_root, base_ref, allowed_refs)
+        verification = verify_against_base(ledger, repo_root, base_ref, allowed_refs, resolver=resolver)
+    except ManifestUnverifiedError as exc:
+        return _report_unverified(exc)
     except GovernanceError as exc:
         print(f"ERROR (fail-closed): {exc}", file=sys.stderr)
         return 2
@@ -82,13 +103,21 @@ def run_verify_ledger(
 
 
 def run_register(
-    ledger: Path, entry_type: str, payload_file: Path, recorded_at: str, repo_root: Path, models_dir: Optional[Path] = None
+    ledger: Path,
+    entry_type: str,
+    payload_file: Path,
+    recorded_at: str,
+    repo_root: Path,
+    models_dir: Optional[Path] = None,
+    resolver: Optional[ManifestResolver] = None,
 ) -> int:
     try:
         if entry_type in NEEDS_MODELS_DIR and models_dir is None:
             raise GovernanceError(f"{entry_type} exige --models-dir explícito")
         payload = json.loads(Path(payload_file).read_text(encoding="utf-8"))
-        entry = register_entry(ledger, entry_type, payload, recorded_at, repo_root, models_dir)
+        entry = register_entry(ledger, entry_type, payload, recorded_at, repo_root, models_dir, resolver=resolver)
+    except ManifestUnverifiedError as exc:
+        return _report_unverified(exc)
     except (OSError, ValueError, GovernanceError) as exc:
         print(f"ERROR (fail-closed): {exc}", file=sys.stderr)
         return 2
@@ -105,15 +134,17 @@ def run_evaluate(
     repo_root: Path,
     base_ref: str = "origin/main",
     allowed_refs: Sequence[str] = ACCEPTED_BASE_REFS,
+    resolver: Optional[ManifestResolver] = None,
 ) -> int:
+    resolver = LedgerManifestResolver(repo_root) if resolver is None else resolver
     try:
         # --- verificaciones previas: ninguna escribe en el libro ---
-        verification = verify_against_base(ledger, repo_root, base_ref, allowed_refs)
+        verification = verify_against_base(ledger, repo_root, base_ref, allowed_refs, resolver=resolver)
         accepted = require_attempt_accepted_in_base(verification, attempt_id)
         entries = list(verification.entries)
         if entries_of(entries, "ATTEMPT_ABANDONED", attempt_id=attempt_id) or entries_of(entries, "FINAL_VERDICT", attempt_id=attempt_id):
             raise AttemptNotAllowedError("el intento ya terminó (FINAL_VERDICT o ATTEMPT_ABANDONED)")
-        manifest = load_registered_manifest(repo_root, accepted["snapshot"])
+        manifest = resolver.resolve(accepted["snapshot"])
         verify_attempt_artifacts(entries, manifest, models_dir, attempt_id)  # hashes + trained_at + métricas (sin deserializar)
         if sha256_file(db_copy) != manifest["db_sha256"]:
             raise GovernanceError("el SHA-256 de la copia de la base no coincide con el manifiesto")
@@ -137,6 +168,8 @@ def run_evaluate(
         result = evaluate_attempt(
             ledger, attempt_id, manifest, validation_metrics, None, recorded_at, allow_test_read=False
         )
+    except ManifestUnverifiedError as exc:
+        return _report_unverified(exc)
     except (OSError, ValueError, GovernanceError) as exc:
         print(f"ERROR (fail-closed; nada se escribió en el libro por esta causa): {exc}", file=sys.stderr)
         return 2
@@ -155,6 +188,10 @@ def main(argv: Optional[list] = None) -> int:
         p = sub.add_parser(name)
         p.add_argument("--ledger", type=Path, default=DEFAULT_LEDGER_PATH)
         p.add_argument("--repo-root", type=Path, default=PROJECT_ROOT)
+        p.add_argument(
+            "--store-from-environment", action="store_true",
+            help="abre en solo lectura el almacén de PME_ARTIFACT_STORE_ROOT para resolver manifiestos por clave",
+        )
         if name in ("verify-ledger", "evaluate"):
             p.add_argument("--base-ref", default="origin/main", choices=list(ACCEPTED_BASE_REFS))
         if name == "register":
@@ -168,12 +205,17 @@ def main(argv: Optional[list] = None) -> int:
             p.add_argument("--models-dir", type=Path, required=True)
             p.add_argument("--recorded-at", required=True)
     args = parser.parse_args(argv)
+    reader = open_manifest_reader_from_environment() if args.store_from_environment else None
+    resolver = build_resolver(args.repo_root, reader)
     if args.command == "verify-ledger":
-        return run_verify_ledger(args.ledger, args.repo_root, args.base_ref)
+        return run_verify_ledger(args.ledger, args.repo_root, args.base_ref, resolver=resolver)
     if args.command == "register":
-        return run_register(args.ledger, args.entry_type, args.payload, args.recorded_at, args.repo_root, args.models_dir)
+        return run_register(
+            args.ledger, args.entry_type, args.payload, args.recorded_at, args.repo_root, args.models_dir, resolver=resolver
+        )
     return run_evaluate(
-        args.ledger, args.attempt_id, args.db_copy, args.models_dir, args.recorded_at, args.repo_root, args.base_ref
+        args.ledger, args.attempt_id, args.db_copy, args.models_dir, args.recorded_at, args.repo_root, args.base_ref,
+        resolver=resolver,
     )
 
 
