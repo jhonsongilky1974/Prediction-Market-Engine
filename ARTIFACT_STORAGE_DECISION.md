@@ -59,6 +59,8 @@ son los de esa fecha y pueden desplazarse.
 | D8 | Decidida el 2026-11-22, aprobada por el propietario para el alcance de PR-3. **Reversión.** Si una promoción se revierte porque el modelo no debe seguir activo, otro PR marca su entrada `INVALID`, registra el motivo en `reason` y enlaza la promoción citando en ese texto su PR o commit. La entrada se conserva y su `model_version` no se reutiliza para otro artefacto. **Reactivación.** Reactivar un modelo anterior exige un PR explícito; nunca hay retorno automático al modelo anterior. **Recuperación.** Git permite recuperar el estado del registro, no los archivos del modelo: estos solo se recuperan si el almacén lo permite (D1 y D11 siguen pendientes). **Estados.** Los tres existentes (D6): `ALLOWED`, `INVALID` y `REJECTED_CANDIDATE`; D8 no añade ninguno y D15 sigue pendiente. **Selección v2 (alcance actual de tenis).** Como máximo un modelo base `ALLOWED` en total y un calibrador `ALLOWED` por cada versión de modelo base. Dos o más candidatos `ALLOWED` bien formados en el grupo aplicable producen «sin modelo» solo para ese grupo, sin afectar a los demás: es un resultado de la selección, no un error de formato. Un error de validación rechaza toda la lista v2 (D16); una ambigüedad de selección afecta solo a un grupo. | PR-3 prueba la regla de selección v2 como lógica aislada, sin conectarla a ningún cargador; PR-4 la integra en los cargadores. PR-3 no cambia la selección heredada (`src/models/tennis_baseline.py` y `src/calibration/tennis_calibrator_training.py`, que hoy eligen en silencio entre varios `ALLOWED`). **Siguen pendientes, y esta aprobación no decide ninguno** (visibles en §4): cómo retirar un modelo sano antes de sustituirlo, cómo agrupar los modelos de otros deportes y qué requisitos debe cumplir la referencia del calibrador (si debe apuntar a una entrada v2 y en qué estado). D11 no bloquea este alcance de PR-3. Esta decisión no autoriza entrenamiento, promoción real ni el Tramo 5A, que siguen **BLOQUEADOS**. |
 | D16 | Decidida el 2026-11-22, aprobada por el propietario para el alcance de PR-3. **Opción B.** El registro v2 vive en el mismo archivo, `config/model_registry.json`, como una lista opcional `package_models`, separada de `models`. **Entrada v2.** Lleva `model_version`, `status`, `reason`, `package_manifest_key` (una clave del almacén, D6) y `role`. `role` es obligatorio y sus únicos valores son `base` y `calibrator`. Una entrada `calibrator` exige `base_model_version`; una entrada `base` lo prohíbe. Un rol ausente o inválido, o una combinación incorrecta, es un error de validación v2: nunca se reclasifica la entrada como base. **Unicidad y estados.** Un `model_version` no puede aparecer dos veces, ni dentro de `package_models` ni entre `package_models` y `models`. Los estados son los tres existentes. **Rechazo de toda la lista v2.** Si `package_models` está presente pero no es una lista válida, o si alguna entrada incumple el esquema, los estados permitidos o la unicidad de `model_version`, el analizador rechaza toda la lista v2 con un error de validación. No descarta entradas individuales ni devuelve resultados parciales. Solo la ausencia de la clave se interpreta como lista vacía. El lector heredado sigue ignorando `package_models`. **Por qué no dentro de `models`.** El cargador heredado (`load_model_registry`) lee solo `models` e ignora las demás claves de nivel superior (comprobado el 2026-11-22 sobre `8b031d8`, aunque hoy ninguna prueba lo fija), pero rechaza todo el registro ante un `status` desconocido o un `model_version` repetido dentro de `models`. | PR-3 solo valida el registro v2: deja intacto el JSON de producción, no lee el almacén y no conecta el analizador a los cargadores. Añade una prueba que fija que el cargador heredado ignora `package_models`. PR-4 contrasta el rol declarado y, para un calibrador, su referencia al modelo base con el paquete verificado. D11 no bloquea este alcance de PR-3 (§4 la asocia a PR-1b y PR-7); lo ya decidido de D1 sigue vigente y nada de esto hace activable un modelo. El entrenamiento y el Tramo 5A siguen **BLOQUEADOS**. |
 | D14 | Decidida el 2026-11-22, aprobada por el propietario (opción A, migración solo hacia adelante). **Sin conversión ni deserialización.** No se convierten ni se deserializan artefactos heredados como parte de la migración, y los cargadores seguros no recurren a ellos. Los dos existentes son `INVALID` y siguen solo como evidencia (§1, punto 1). **PR-4.** Añade cargadores seguros de tenis (modelo base y calibrador) desde el almacén, sin conectarlos a producción. Devuelven el modelo y los metadatos verificados, sin adaptar la interfaz de inferencia. **Cargadores heredados.** Quedan intactos en PR-4. Su retiro, el cableado de los cargadores nuevos y el tratamiento de MLB quedan para D22, que sigue pendiente. **Fallos esperados.** Los fallos esperados de configuración, selección, lectura, validación o concordancia con el registro devuelven «sin modelo» y dejan un motivo en el log, sin fallback entre formatos. No se capturan indiscriminadamente los errores inesperados de programación. | D14 no aprueba un esquema v2 de metadatos. La inferencia de tenis consume `feature_set_version` y `round_categories`, y los metadatos v1 no los representan (`ARTIFACT_PACKAGE_SPEC.md` §4, aplazados a `schema_version` 2): su representación sigue pendiente (§4, «Metadatos de inferencia») y debe definirse antes de que PR-7 publique modelos nuevos; PR-4 no los inventa ni los deduce. D22, D15, D11 y D1 siguen pendientes, y D11 no bloquea PR-4 (§4 la asocia a PR-1b y PR-7). Esta decisión no autoriza PR-4 ni ninguna promoción; el entrenamiento y el Tramo 5A siguen **BLOQUEADOS**. |
+| D13 | Decidida el 2026-11-29, aprobada por el propietario para el alcance de PR-6. Copia completa y consistente de la base SQLite, fuera del repositorio y sin sobrescribir; local y no duradera. Modo gobernado explícito, que rechaza la base viva y verifica el SHA-256 antes y después (§8.2). | No hace obligatorio el modo gobernado, no autoriza congelar datos reales y no desbloquea el entrenamiento ni el Tramo 5A. |
+| D19 | Decidida el 2026-11-29, aprobada por el propietario. Dos PR, solo tenis: PR-6a (copia y acta) y PR-6b (`--db-path`, modo gobernado, recibo y publicador). MLB queda fuera. | Cada PR requiere autorización explícita y auditoría previa de solo lectura. |
 
 Ninguna de estas decisiones autoriza entrenamiento, evaluación real, promoción, `ELEGIBLE`, cableado
 productivo ni el Tramo 5A.
@@ -100,13 +102,14 @@ decidida.
 | D9 (remoto) | ¿Quién escribe y quién lee en un backend remoto? | PR-B | Antes de PR-B |
 | D10 | ¿Cuánto se retienen los blobs sin referencia y quién los limpia? | Ninguno de código por ahora | Antes de cualquier limpieza |
 | D11 | ¿Qué respaldo y qué medio independiente se usa? | PR-1b, PR-7 y el desbloqueo del entrenamiento | Antes de PR-7 |
-| D13 | ¿Qué se congela (extracto, copia de la base o ambos) y se prohíbe entrenar sobre la base viva en modo gobernado? | PR-6, PR-7 | Antes de PR-6 |
 | D15 | ¿Qué ocurre si el modelo base termina `REJECTED_CANDIDATE`? | PR-7: es el primer PR cuyos entrenadores publican artefactos y metadatos, y los entrenadores son quienes calculan `REJECTED_CANDIDATE`. Hasta entonces el registro y los cargadores de tenis ya lo tratan como no activable (fail-closed) | Antes de PR-7 |
-| D19 | ¿Se tocan los scripts de entrenamiento en un PR o en dos? | PR-6 | Antes de PR-6 |
 | D21 | ¿Se autoriza un PR que haga alcanzable `ELEGIBLE`? | PR-8 | Después de PR-7 y con decisión explícita |
 | D22 | ¿Cuándo se cablean los cargadores nuevos a producción, se retiran los de joblib de tenis y qué se hace con el cargador MLB sin guardián? | PR-9 | Después de que exista un modelo promovido |
 | D23 | ¿Se implementa el backend remoto? | PR-B | Después de D1 |
 | Metadatos de inferencia (esquema v2, sin ID) | ¿Cómo se representan `feature_set_version`, `round_categories` y los demás metadatos que requiere la inferencia? D14 (§2) no lo define ni aprueba un esquema v2. | PR-7 | Antes de que PR-7 publique modelos nuevos |
+| Obligatoriedad del modo gobernado (sin ID) | ¿Cuándo pasa a ser obligatorio y se prohíbe entrenar sobre la base viva? | PR-7 | Antes de PR-7 |
+| Circularidad de hashes (sin ID) | Los metadatos v1 exigen `dataset_manifest_ref` y el manifiesto contiene `base_metadata_sha256`, hoy el del sidecar heredado. Si pasara a ser el de los metadatos del paquete habría una dependencia circular. ¿Cómo se rompe? | PR-7 | Antes de PR-7 |
+| Recibo y libro (sin ID) | ¿Deben `register_entry` o el evaluador exigir el recibo o comprobar el corte? PR-6 no lo hace. | Sin asignar | Antes del primer registro real |
 
 ---
 
@@ -212,7 +215,8 @@ cargadores heredados ni los scripts de entrenamiento salvo que su alcance lo dig
 | PR-3 | Registro v2 aditivo que permite entradas por hash y formato sin cambiar el comportamiento heredado (D8 y D16 decididas para este alcance, ver §2). Solo valida el registro v2: no toca el JSON de producción, no lee el almacén y no se conecta a los cargadores. |
 | PR-4 | Cargadores seguros desde el almacén, sin cablear (D14 decidida, ver §2). No convierte ni deserializa artefactos heredados, no recurre a ellos y no modifica los cargadores heredados. |
 | PR-5 | El libro y el evaluador resuelven los manifiestos de instantánea desde el almacén mediante una abstracción de resolución, conservando el comportamiento heredado por ruta (alcance en §8.1). |
-| PR-6 | `--db-path`, modo gobernado, congelado de datos y herramienta del manifiesto (depende de D13, D19). |
+| PR-6a | Congelado y verificación de una copia completa de la base, con acta (D13, D19; §8.2). |
+| PR-6b | `--db-path` y modo gobernado en `scripts/train_tennis_model.py` y `scripts/train_tennis_calibrator.py`, recibo fuera de Git y publicador del manifiesto (§8.2). |
 | PR-7 | Los entrenadores publican artefactos B1 y metadatos en el almacén, solo con pruebas sintéticas (depende de D11, D15). |
 | PR-8 | Proveedor de métricas del test. Haría alcanzable `ELEGIBLE`; requiere decisión explícita (D21). |
 | PR-9 | Cableado a producción y retiro de cargadores joblib de tenis, solo con un modelo ya promovido (D22). |
@@ -231,12 +235,342 @@ Este apartado delimita el contenido de PR-5. Como todo PR de §8, requiere autor
 - **Fallo de verificación por falta de acceso al almacén.** Si el libro contiene manifiestos referenciados por clave y no hay acceso al almacén, la verificación completa falla e identifica los manifiestos que quedaron sin verificar. Es un fallo distinto de una cadena de hashes rota y de un blob ausente, corrupto o inválido en un almacén accesible. El mensaje solo afirma que la cadena de hashes o el prefijo con la base se verificaron si esas comprobaciones se ejecutaron y pasaron.
 - **Lo que se conserva.** El evaluador no importa `package_loaders`. `BASE_TRAINED`, `CALIBRATOR_TRAINED` y sus comprobaciones actuales (sidecar y artefacto heredados) no cambian. `ELEGIBLE` sigue sin ser alcanzable: el evaluador se detiene con `SafeLoadRequiredError`.
 
-**Fuera de PR-5.** La validación de `dataset_manifest_ref` desde un paquete, la verificación de paquetes de base y calibrador por el libro, las métricas, `trained_at`, `git_commit` y el estado en el registro quedan aplazadas; `ARTIFACT_PACKAGE_SPEC.md` §8 explica la dependencia de cada una. La construcción y publicación del manifiesto de instantánea conserva su alcance en PR-6.
+**Fuera de PR-5.** La validación de `dataset_manifest_ref` desde un paquete, la verificación de paquetes de base y calibrador por el libro, las métricas, `trained_at`, `git_commit` y el estado en el registro quedan aplazadas; `ARTIFACT_PACKAGE_SPEC.md` §8 explica la dependencia de cada una. La construcción y publicación del manifiesto de instantánea conserva su alcance en PR-6b.
 
 **Registro real.** La fusión de PR-5 no autoriza registrar ningún `SNAPSHOT_FROZEN` real.
 
 - *Reglas vigentes ya documentadas:* D6 impide registrar ninguno hasta que el manifiesto se resuelva desde el almacén; `governance/calibration/README.md` y `CONTINUITY.md` §0.42–§0.43 exigen preregistro firmado antes del entrenamiento, el intento anterior cerrado, un mínimo de eventos nuevos y el ancla en `main`; y D1 (parcial) establece que ningún artefacto destinado a producción puede depender únicamente del almacén local.
 - *Requisitos propuestos, no aprobados:* que D13 y D19 estén decididas, que el manifiesto se publique en el almacén con una herramienta o un procedimiento documentado, y que el manifiesto no dependa únicamente del almacén local (aplicación propuesta de D1 al libro).
+
+### 8.2 Alcance de PR-6a y PR-6b
+
+Este apartado delimita PR-6a y PR-6b, que desarrollan D13 y D19 (decididas, ver §2). Solo tenis. Como todo PR de §8, cada uno requiere autorización explícita y una auditoría de solo lectura previa: **este texto no las concede**.
+
+#### Decisiones que desarrolla
+
+- **D13.** Se congela una copia completa y consistente de la base SQLite, no un extracto, en un destino nuevo fuera del repositorio y sin sobrescribir. La copia es privada (D2) y local: **no constituye almacenamiento duradero** (D1 parcial; D11 pendiente). El modo gobernado se activa solo de forma explícita, rechaza la base viva, también por enlace simbólico o físico, y exige una copia existente cuyo SHA-256 se verifica antes y después. Las herramientas de PR-6b no aceptan una salida sin recibo. D13 no hace obligatorio el modo gobernado (pendiente, §4).
+- **D19.** Dos PR, solo para tenis. **PR-6a** congela y verifica la copia y emite el acta, sin tocar scripts de entrenamiento. **PR-6b** añade `--db-path` y el modo gobernado a `scripts/train_tennis_model.py` y `scripts/train_tennis_calibrator.py`, emite el recibo fuera de Git y construye y publica el manifiesto. MLB queda fuera. Cada PR requiere autorización explícita y una auditoría previa de solo lectura.
+
+#### PR-6a: copia y acta
+
+**Creación, en este orden**
+
+1. El destino es un directorio que no existe, fuera del repositorio (criterio de D3). La herramienta lo crea con permisos privados; si ya existe, termina sin tocarlo.
+2. Prepara la copia en un directorio temporal privado del mismo sistema de archivos, con la API de backup de SQLite y el origen abierto en `mode=ro`. La herramienta impone un **tiempo límite** al backup: si el origen sigue bloqueado, falla.
+3. Sobre la copia temporal fija el modo de diario `delete` y comprueba en la cabecera que no es WAL. La cierra. Comprueba integridad y tablas (`event_snapshots`, `feature_snapshots`, `event_results`) con una conexión `mode=ro`.
+4. Publica en el destino **solo el archivo principal**, como `frozen.db`, en `0444` y sin sobrescribir. Retira el temporal, de modo que la copia queda con un solo enlace físico. Los auxiliares que hayan quedado en el temporal no se publican.
+5. Exige que no exista `frozen.db-journal`, `frozen.db-wal` ni `frozen.db-shm`.
+6. Escribe el **acta** en un temporal y la publica sin sobrescribir como `freeze_record.json`, retirando el temporal. Es el último efecto.
+
+**Contenido de la copia.** Incluye las transacciones **confirmadas** antes del backup, también las que sigan solo en el WAL sin consolidar. **No incluye** transacciones sin confirmar. Si el origen no se puede abrir en `mode=ro` (por ejemplo, una base en WAL sin archivos auxiliares), la herramienta falla: no lo abre en escritura.
+
+El acta es JSON canónico y contiene `schema_version`, `document_type`, `db_sha256`, tamaño, `frozen_at_utc`, método, versión de SQLite, resultado de integridad, filas por tabla, `git_commit` y `git_tree_clean`. Sin rutas.
+
+**Copia completa e incompleta.** La copia está completa solo si existe un acta válida: JSON canónico de lectura estricta cuyo hash, tamaño y filas coinciden con `frozen.db`. Sin ella está incompleta: el modo gobernado y el publicador la rechazan.
+
+| Situación | Efecto |
+|---|---|
+| Fallo antes de publicar la copia | Se retiran los temporales y el destino vacío creado por esa ejecución; código 2 |
+| Copia publicada y falla el acta | La copia queda intacta; no se borra ni se modifica; no hay `freeze_record.json`; código 4 y aviso de copia incompleta |
+| Muerte del proceso tras publicar la copia | Mismo estado; puede quedar un temporal del acta, que no se acepta |
+| Reintento sobre el mismo destino | Rechazado, código 2, sin cambiar nada |
+| Reintento correcto | Con un destino nuevo, que genera copia y acta nuevas |
+
+La herramienta no genera un acta para una copia ya huérfana: no puede reconstruir el momento ni el origen del congelado. Retirar una copia incompleta es una acción manual del propietario. La herramienta no borra copias publicadas (D10) ni las declara duraderas (D1, D11).
+
+**Verificación.** No escribe, no repara y no convierte.
+
+1. Rechaza si existe algún auxiliar de `frozen.db`.
+2. Antes de abrir SQLite, valida el acta, el hash, el tamaño y que la cabecera no sea WAL.
+3. Abre con `mode=ro`, comprueba integridad, tablas y filas, y cierra.
+4. Exige que los bytes y el listado del directorio sean idénticos a los del inicio, tanto si la verificación pasa como si falla.
+
+El permiso `0444` es una protección contra descuidos. Ni él ni el hash anterior y posterior demuestran que una conexión fuera de solo lectura: eso lo fija el modo de apertura.
+
+#### PR-6b: `--db-path` y modo gobernado
+
+- Sin `--db-path`, el comportamiento no cambia.
+- `--db-path` exige un archivo existente con el esquema completo; si no, termina sin crear ni modificar nada. **Fuera del modo gobernado no produce recibo y no habilita ningún entrenamiento real.**
+- El modo gobernado se activa con `--governed` y exige `--db-path`, `--freeze-record`, `--cutoff-utc`, `--prereg-id`, `--ledger` y `--attempt-dir`; el calibrador exige además `--candidate-registry`.
+- Rechaza: una copia incompleta; el mismo archivo que la base viva (dispositivo e inodo); enlaces simbólicos; más de un enlace físico; rutas dentro del repositorio; archivos auxiliares; y un SHA-256 distinto del acta. También `--models-dir`, fracciones no estándar y mínimos inferiores a la política.
+- Exige el árbol de Git limpio, incluidos los archivos sin seguimiento. Es una condición sobre el **código**; los archivos de gobierno se comprueban aparte.
+- El SHA-256 de la copia se verifica antes de abrirla y después de la última lectura.
+
+#### Apertura de solo lectura (PR-6b)
+
+- Siempre que se pase `--db-path`, gobernado o no, y en el publicador, la base se abre mediante un adaptador nuevo que hereda de `HistoryRepository` sin modificar su módulo.
+- El adaptador **no llama a la inicialización del padre**: no ejecuta el esquema, no crea triggers ni migra. Cada conexión usa una URI `file:` con `mode=ro`, construida desde la ruta resuelta y escapada. No usa `immutable=1`, que haría ignorar bloqueos y diarios.
+- `batch_write` falla en el adaptador, porque la versión heredada abre su propia conexión de escritura.
+- Antes de usarlo se rechazan las copias en WAL y los archivos auxiliares, y se comprueba el esquema en solo lectura.
+- Depende del método privado `_connect`; una prueba fija que todos los métodos de escritura fallan.
+- El hash anterior y posterior se mantiene como comprobación de que los bytes no cambiaron.
+
+#### Archivos comprometidos en Git
+
+En modo gobernado y en el publicador, el libro, el documento de preregistro y, para el calibrador, el registro candidato deben estar comprometidos. **El árbol limpio no lo demuestra:** esos archivos podrían estar fuera del repositorio o ignorados.
+
+Para cada archivo:
+
+1. Ruta canónica dentro del repositorio del código que se ejecuta: `governance/calibration/ledger.jsonl`, `governance/calibration/preregistrations/<prereg_id>.md` o un archivo directamente en `governance/calibration/candidates/`. `--ledger` debe ser exactamente la primera. La raíz del repositorio no es un argumento de línea de órdenes; solo las pruebas la inyectan.
+2. Archivo regular, sin enlaces simbólicos en ningún componente de la ruta.
+3. Se fija el commit `C` = `HEAD` al empezar. El árbol de `C` contiene esa ruta como archivo regular, no como enlace. Estar solo en el índice no basta.
+4. La ruta no coincide con ninguna regla de exclusión (`check-ignore --no-index`), aunque se haya añadido a la fuerza.
+5. Los bytes leídos del disco son idénticos al blob de esa ruta en `C`. No se confía en `git status`.
+6. Git se invoca sin las variables de entorno que redirigen repositorio, árbol o índice, y sin objetos de reemplazo.
+7. Tras el último uso, y antes del recibo o de publicar, `HEAD` sigue siendo `C` y los bytes siguen iguales.
+
+**Estar en el `HEAD` local no significa estar aceptado en `main`.** El commit puede ser local o de una rama sin fusionar, y PR-6b no exige el ancla en `main`. La evaluación exige otra cosa y no cambia: que las entradas `PREREG_SIGNED`, `SNAPSHOT_FROZEN`, `BASE_TRAINED` y `CALIBRATOR_TRAINED` del intento estén dentro del libro aceptado en `main` u `origin/main`. No examina el commit con el que se entrenó.
+
+#### Corte temporal
+
+- `cutoff_utc` es explícito, en UTC (`Z` o `+00:00`), sin fracciones de segundo y no posterior a `frozen_at_utc`.
+- Las marcas de la base se leen como ISO-8601 con desplazamiento cero. Se comparan como instantes, con precisión de microsegundos, sin reescribir la copia. **La igualdad se admite:** marca ≤ corte.
+- **Evento candidato:** `event_id` de tenis con al menos una fila en `feature_snapshots` y otra en `event_results`. **Fila participante:** la fila de features elegida como muestra de una partición, junto con su fila de `event_snapshots`.
+
+| Columna | Ausente | Valor posterior al corte |
+|---|---|---|
+| `event_results.recorded_at` | Aborta | Aborta en cualquier resultado de un evento candidato |
+| `event_results.settled_at` | Se admite | Aborta en cualquier resultado de un evento candidato |
+| `feature_snapshots.computed_at` | Aborta | Aborta si la fila participa; si no, se cuenta |
+| `feature_snapshots.data_cutoff_timestamp` | Aborta | Aborta si participa; si no, se cuenta |
+| `event_snapshots.captured_at` | Aborta | Aborta si participa; si no, se cuenta |
+| `event_snapshots.event_start_time` | Aborta si participa; si no, rige la exclusión actual del constructor | Aborta si participa; si no, se cuenta |
+
+- **Marcas ambiguas:** en cualquier fila de un evento candidato, participe o no, abortan los valores sin zona horaria, de solo fecha, con desplazamiento distinto de cero, ilegibles o que no sean texto.
+- También abortan: dos resultados de un evento con el mismo instante y distinto valor, y un orden textual de `recorded_at` distinto del cronológico (el constructor elige por texto).
+- Los resultados de un evento candidato abortan aunque el evento acabara excluido: un resultado posterior puede ser precisamente la causa de la exclusión.
+- Al abortar se informan recuentos por columna. Nada se filtra ni se recorta.
+- Las filas de features no participantes con valores posteriores se admiten, se cuentan en el recibo y no abortan. Los eventos no candidatos no se examinan.
+- **Límite:** se comprueban solo las columnas enumeradas. No se certifica la procedencia temporal de los valores contenidos en `features_json` ni en `normalized_record_json`.
+
+#### Directorio de intento y archivos provisionales
+
+- `--attempt-dir` está fuera del repositorio y contiene `models/`, `receipts/`, `invalid/` y un archivo de bloqueo. Una sola ejecución a la vez; un bloqueo abandonado se retira manualmente.
+- Los entrenadores escriben **directamente en su ubicación final**, `models/`, que se les pasa como ruta absoluta resuelta. Así el `file_path` del sidecar apunta desde el principio al archivo definitivo. Ningún sidecar apunta a un temporal ni se reescribe.
+- Esos archivos son **provisionales mientras no exista su recibo**.
+- El recibo se escribe en un temporal dentro de `receipts/` y se publica sin sobrescribir como `base_run_receipt.json` o `calibrator_run_receipt.json`. Esa publicación es el último efecto.
+- El recibo es condición **necesaria** para que las herramientas de PR-6b acepten una salida; además verifican los hashes y las demás reglas.
+- La ejecución base exige `models/` vacío. La del calibrador exige que contenga exactamente los archivos del modelo base respaldados por su recibo.
+
+#### Fallos de ejecución
+
+| Situación | Efecto |
+|---|---|
+| Precondición incumplida | No se escribe nada; código 2 |
+| `INSUFFICIENT_HISTORY` | Código 0; sin artefactos ni recibo |
+| Fallo tras escribir y antes del recibo (excepción del entrenador, verificación final, escritura del recibo) | Los archivos creados por esa ejecución se mueven a `invalid/<run_id>/`, sin borrar ni sobrescribir; código 2 |
+| Excepción inesperada o interrupción capturable | Se intenta el mismo movimiento y la excepción se propaga |
+| No se pueden mover todos | Los restantes se quedan donde están; no se borran; código 4 y lista de nombres movidos y no movidos |
+| Muerte del proceso o corte de energía | Pueden quedar archivos sin recibo |
+
+- Con cualquier fallo no se imprime un resumen de éxito.
+- Un archivo sin recibo nunca es aceptado por PR-6b. La ejecución base y la del calibrador se niegan a continuar si `models/` contiene archivos no cubiertos. La herramienta no los limpia después: o actúa el propietario, o se usa un directorio de intento nuevo para la ejecución base.
+- **Un fallo del calibrador no toca el modelo base:** solo mueve archivos que él creó. El recibo base y sus archivos quedan idénticos, y el publicador sigue pudiendo verificarlos aunque queden restos del calibrador.
+
+#### Libro y orden: modelo base
+
+| Paso | Requisitos en el libro | Quién lo exige | Escribe en el libro |
+|---|---|---|---|
+| 1. Firmar el preregistro y comprometer el libro y el documento | — | `register_entry` (vigente); el compromiso, PR-6b | `PREREG_SIGNED` |
+| 2. Congelar la copia | Ninguno | PR-6a | No |
+| 3. Ejecución base gobernada | `PREREG_SIGNED` de `--prereg-id`, documento con su hash, `signed_at` y `recorded_at` estrictamente anteriores al inicio; libro y documento comprometidos en `C` | **Nuevo, antes de entrenar** | No |
+| 4. Publicador | Las mismas comprobaciones contra el `trained_at` real, con el mismo `C`. **No requiere `SNAPSHOT_FROZEN` ni `BASE_TRAINED`** | **Nuevo, al publicar** | No |
+| 5. Registrar el snapshot | `PREREG_SIGNED`; intento sin snapshot; intentos anteriores cerrados; novedad; manifiestos resolubles | `register_entry` (vigente) | `SNAPSHOT_FROZEN` |
+| 6. Registrar el modelo base | `SNAPSHOT_FROZEN` coincidente; sin base previa; preregistro anterior a `trained_at`; hashes del manifiesto, sidecar y artefacto | `register_entry` (vigente) | `BASE_TRAINED` |
+
+- Comprobar el preregistro en el paso 3 impide entrenar sin él. Comprobarlo en el paso 4 impide publicar un manifiesto cuyo entrenamiento no lo respete. Ninguna sustituye a la del paso 6.
+- El publicador no depende de entradas posteriores a su propio manifiesto.
+- Preparar la carga de `SNAPSHOT_FROZEN` no garantiza que el paso 5 la acepte.
+
+#### Libro y orden: calibrador
+
+| Paso | Requisitos en el libro | Quién lo exige | Escribe en el libro |
+|---|---|---|---|
+| 7. Crear el registro candidato y comprometerlo junto con el libro | Pasos 5 y 6 | PR-6b (compromiso) | No |
+| 8. Ejecución gobernada del calibrador | `BASE_TRAINED` coincidente con el registro candidato | `load_candidate_registry` (vigente) | No |
+| 8 (además) | `PREREG_SIGNED`; `SNAPSHOT_FROZEN` del intento con `db_sha256` y `cutoff_utc` iguales a los de la ejecución; intento abierto; sin `CALIBRATOR_TRAINED`; libro, preregistro y candidato comprometidos | **Nuevo, antes de entrenar** | No |
+| 9. Registrar el calibrador | `BASE_TRAINED`; misma versión base; sin calibrador previo; `trained_at` no anterior al base; sidecar y métricas | `register_entry` (vigente) | `CALIBRATOR_TRAINED` |
+| 10. Evaluar | Las cuatro entradas del intento aceptadas en `main`; almacén accesible; misma copia; `models/` | Evaluador (vigente) | Veredicto |
+
+- El calibrador exige además un recibo base válido y que la validación reconstruida sea exactamente la del sidecar base y la del recibo.
+- Registra su propio `git_commit`, que será posterior al del modelo base.
+- **El flujo completo se ejercita solo con datos sintéticos, y con libro, repositorio Git, directorio de candidatos, almacén y directorio de intento temporales.**
+
+#### Recibo
+
+JSON canónico, de lectura estricta, fuera de Git, sin rutas, listas de `event_id` ni métricas.
+
+| Grupo | Campos |
+|---|---|
+| Identidad | `schema_version`, `document_type`, `run_id`, `role`, `started_at_utc`, `finished_at_utc` |
+| Código | `git_commit` (`C`), `git_tree_clean` (verdadero), `entrypoint` relativo |
+| Entorno | Versiones de Python, scikit-learn, NumPy y joblib |
+| Datos | `freeze_record_sha256`, `db_sha256`, `db_sha256_before`, `db_sha256_after` (iguales), `cutoff_utc`, `prereg_id` |
+| Gobierno | `ledger_sha256`, `prereg_sha256` y, en el calibrador, `candidate_registry_sha256` |
+| Parámetros base | `train_fraction`, `validation_fraction`, `min_samples`, `min_partition_events`, `min_snapshot_lead_minutes`, `feature_set_version`, `training_dataset_spec_version` |
+| Parámetros calibrador | `cv_folds`, `base_model_version`, `base_run_receipt_sha256`, `attempt_id`, `snapshot_id` |
+| Particiones | Conteo e `ids_sha256` de `labeled`, `train`, `validation` y `test`; calibrador, solo `validation` |
+| Artefactos | `model_version`, `artifact_sha256`, `metadata_sha256`, `trained_at` |
+| Diagnóstico | Exclusiones y filas no participantes posteriores, por columna |
+
+#### Publicador
+
+Por defecto es una **simulación**: verifica, construye e informa, sin escribir en el almacén. Solo `--publish` escribe. El contenido del manifiesto sale del recibo base y de lo reconstruido; no admite por argumento hashes, listas, versiones ni fechas. `--attempt-id` se usa únicamente en la carga propuesta de `SNAPSHOT_FROZEN`.
+
+1. Verifica que el libro y el documento de preregistro están comprometidos en `C`.
+2. Lee de forma estricta el acta y el recibo base; el hash del acta coincide.
+3. Verifica que la copia está completa, cumple las reglas del modo gobernado y coincide con los hashes del recibo; la abre en solo lectura.
+4. Exige el árbol limpio y el `git_commit`, `ledger_sha256` y `prereg_sha256` del recibo.
+5. Verifica artefacto y sidecar por SHA-256, sin deserializar.
+6. Sidecar y recibo coinciden en versión, `trained_at`, fracción y particiones.
+7. Reconstruye el dataset, aplica el corte, particiona con las fracciones por omisión y exige los cuatro hashes.
+8. Comprueba el preregistro contra `trained_at`, sin escribir en el libro.
+9. Exige `frozen_at_utc` ≤ `started_at_utc` ≤ `trained_at` ≤ `finished_at_utc`.
+10. Construye con `build_snapshot_manifest`; serializa con `manifest_bytes()`; exige ≤ 262144 bytes inclusive y pasa `parse_snapshot_manifest_blob`. El entorno del manifiesto es el del recibo más `run_receipt_sha256`.
+11. Vuelve a verificar la copia y los archivos comprometidos. Solo con `--publish`: `put`, clave igual al SHA-256 de los bytes y relectura.
+12. Entrega la carga de `SNAPSHOT_FROZEN` con `manifest_key` igual a `manifest_sha256`. **No la registra.**
+
+El formato canónico y el tope de PR-5 no cambian.
+
+#### Entregas y archivos
+
+| | PR-6a | PR-6b |
+|---|---|---|
+| Nuevos | `src/evaluation/dataset_freeze.py`, `scripts/freeze_training_db.py` y sus pruebas | `src/evaluation/training_run_receipt.py`, `src/evaluation/snapshot_publisher.py`, `src/evaluation/readonly_history.py`, `src/evaluation/committed_files.py`, `scripts/publish_snapshot_manifest.py` y sus pruebas |
+| Modificados | `governance/calibration/README.md` | Los dos scripts de tenis y sus pruebas, `tests/unit/test_local_filesystem_store.py` (exención por ruta exacta) y `governance/calibration/README.md` |
+| Escribe en el almacén | No | Solo con `--publish` |
+| No toca | Scripts de entrenamiento, libro, almacén | `HistoryRepository`, módulos de modelos y calibración, evaluador, libro, registro, MLB, `data/` |
+
+PR-6a no contiene código de publicación.
+
+#### Criterios de aceptación
+
+Todos con datos sintéticos y recursos temporales.
+
+**Corte temporal**
+
+| ID | Caso | Resultado esperado |
+|---|---|---|
+| C1 | Cada columna exactamente igual al corte | Se admite |
+| C2 | Cada columna un microsegundo posterior, en fila participante | Aborta sin artefactos; informa la columna |
+| C3 | `recorded_at` o `settled_at` posterior en un candidato que acabaría excluido | Aborta |
+| C4 | `settled_at` ausente | Se admite |
+| C5 | Fila de features no participante posterior | Se admite; recuento correcto en el recibo; mismas particiones |
+| C6 | Sin zona, solo fecha, `+02:00`, ilegible o no textual, en cada columna, participe o no | Aborta |
+| C7 | `Z` y `+00:00` | Equivalentes; aborta si el orden textual contradice el cronológico |
+| C8 | Empate de `recorded_at` con distinto resultado | Aborta |
+| C9 | Corte con fracción, sin zona o posterior al congelado | Rechazado |
+| C10 | Fecha posterior dentro de `features_json` | No se detecta; la prueba fija el límite |
+| C11 | Fallo por corte | La copia queda byte a byte igual |
+
+**Salidas**
+
+| ID | Caso | Resultado esperado |
+|---|---|---|
+| S1 | Éxito | `file_path` apunta a `models/`; `verify_artifact_sidecar` lo acepta; recibo creado al final |
+| S2 | Fallo entre artefacto y sidecar, tras el sidecar, en la verificación final y al publicar el recibo | Sin recibo; archivos nuevos en `invalid/<run_id>/`; código 2 |
+| S3 | Archivo movido, verificado desde `invalid/` | `verify_artifact_sidecar` lo rechaza |
+| S4 | Fallo al mover el primero o el segundo | Nada borrado; código 4; lista exacta |
+| S5 | Proceso terminado sin limpieza | PR-6b rechaza los archivos y la reanudación |
+| S6 | Cada fallo anterior durante el calibrador | Archivos y recibo base idénticos; el publicador aún los acepta |
+| S7 | Recibo ya existente, `models/` no vacío o bloqueo tomado | Rechazo sin escribir |
+| S8 | `--db-path` sin `--governed` | Sin recibo; el publicador rechaza el resultado |
+| S9 | Sin `--db-path` | Las pruebas actuales pasan sin cambios |
+
+**Libro y orden**
+
+| ID | Caso | Resultado esperado |
+|---|---|---|
+| L1 | Base sin preregistro, documento alterado o firma no anterior al inicio | No se entrena ni se escribe |
+| L2 | Publicador con un libro que solo tiene `PREREG_SIGNED` | Funciona |
+| L3 | Publicador con `trained_at` no posterior a la firma | Nada se publica |
+| L4 | Simulación | El almacén no cambia |
+| L5 | `--publish` y luego los pasos 5 y 6 | Ambos registros aceptados |
+| L6 | Paso 6 antes del 5 | Rechazado; libro intacto |
+| L7 | Calibrador sin `BASE_TRAINED`, con otro `db_sha256` o corte, intento cerrado o calibrador ya registrado | No se entrena ni se escribe |
+| L8 | Pasos 1 a 10 en un repositorio temporal | Resultado esperado del evaluador, o bloqueo por `SafeLoadRequiredError` |
+| L9 | Tras todo el flujo | Libro, almacén y `data/` reales intactos |
+
+**Archivos comprometidos** (con el árbol limpio salvo indicación; en G1 a G9 no se entrena ni se escribe nada)
+
+| ID | Caso | Resultado esperado |
+|---|---|---|
+| G1 | Libro externo con los mismos bytes | Rechazado |
+| G2 | Libro en la ruta canónica, ignorado y sin comprometer | Rechazado |
+| G3 | Libro comprometido en otra ruta | Rechazado |
+| G4 | Archivo ignorado, añadido a la fuerza y comprometido | Rechazado |
+| G5 | Documento de preregistro externo, ignorado o sin rastrear | Rechazado |
+| G6 | Registro candidato externo, ignorado o sin rastrear | Rechazado |
+| G7 | Cada archivo modificado y marcado `assume-unchanged` o `skip-worktree` | Rechazado por diferencia de bytes |
+| G8 | Archivo solo en el índice (árbol no limpio) | La comprobación de archivo lo rechaza por sí sola |
+| G9 | Enlace simbólico en el archivo o en un directorio | Rechazado |
+| G10 | Variables de Git que apuntan a otro repositorio, u objeto de reemplazo | No alteran el resultado de la comprobación |
+| G11 | `HEAD` o los bytes cambian durante la ejecución | Sin recibo; salidas a `invalid/` |
+| G12 | G1 a G9 en el publicador, también con `--publish` | El almacén no cambia |
+| G13 | Libro y preregistro comprometidos solo en un commit local, sin fusionar | La ejecución base sintética los admite: PR-6b no exige `main` |
+| G14 | Evaluación cuando alguna de las cuatro entradas del intento no está en el libro de `main` u `origin/main`, aunque esté comprometida localmente | La evaluación la rechaza |
+| G15 | Las cuatro entradas aceptadas en la base y el `git_commit` del recibo sin fusionar | La evaluación no lo detecta; la prueba fija el límite |
+
+**Solo lectura**
+
+| ID | Caso | Resultado esperado |
+|---|---|---|
+| R1 | Apertura y reconstrucción con permisos `0444` y `0644` | Bytes y listado idénticos |
+| R2 | Cada método de escritura, incluido `batch_write` | Falla; bytes iguales |
+| R3 | Base sin tablas, o sin triggers | Falla; no se crea nada |
+| R4 | Ruta inexistente | Falla; no se crea |
+| R5 | Copia en WAL o con auxiliares | Rechazada antes de abrir SQLite; archivos intactos |
+| R6 | Misma copia con el adaptador y con `HistoryRepository` | Mismo dataset |
+| R7 | Ruta con espacios, `?` y `#` | Abre el archivo pedido |
+| R8 | Verificación de PR-6a, correcta y fallida | Bytes y listado idénticos |
+| R9 | Origen en WAL con una transacción **confirmada** que sigue solo en el WAL | La copia la incluye, no es WAL y no tiene auxiliares |
+| R10 | Origen en WAL y en `delete` con una transacción **sin confirmar** abierta, sin bloqueo exclusivo en `delete` | La copia incluye lo confirmado y excluye lo no confirmado |
+| R11 | Origen en `delete` con una transacción exclusiva que no se libera | Falla al vencer el tiempo límite; no queda destino |
+| R12 | Origen que no se puede abrir en `mode=ro` | Falla sin publicar y sin abrirlo en escritura |
+
+**Copia y acta**
+
+| ID | Caso | Resultado esperado |
+|---|---|---|
+| A1 | Éxito | Copia y acta; la verificación pasa; un solo enlace físico |
+| A2 | Fallo al escribir, sincronizar o publicar el acta | Copia intacta, sin `freeze_record.json`, código 4 |
+| A3 | Usar la copia de A2 | Verificación, modo gobernado y publicador la rechazan sin cambiarla |
+| A4 | Reintento sobre el mismo destino | Código 2; mismos bytes e inodo; no aparece acta |
+| A5 | Reintento con destino nuevo | Éxito; la copia incompleta no cambia |
+| A6 | Proceso terminado entre la copia y el acta | Igual que A3 y A4 |
+| A7 | Acta truncada, no canónica o que no coincide con la copia | Rechazada |
+| A8 | Acta sin copia | Rechazada; el reintento sobre ese destino también |
+| A9 | Fallo antes de publicar la copia | No queda destino; reintentar en él funciona |
+
+#### Requisitos sin respaldo en el código actual
+
+| # | Requisito | Situación actual | Consecuencia |
+|---|---|---|---|
+| 1 | Que nadie acepte una salida sin recibo | `register_entry`, el evaluador y los cargadores no conocen recibos | Solo se garantiza en PR-6b |
+| 2 | Saber qué archivos creó una ejecución | Los entrenadores no lo informan si fallan a medias | Comparar el listado antes y después, con bloqueo: código nuevo |
+| 3 | Limpieza ante cualquier fallo | Escritura directa, sin atomicidad | Una muerte brusca deja restos |
+| 4 | Preparar salidas en un temporal | Exigiría reescribir `file_path` o cambiar los módulos de modelos | Se escribe en la ubicación final |
+| 5 | Comprobar el corte | No existe función; el constructor no expone todas las filas ni columnas | Verificador nuevo, acoplado a su regla de selección |
+| 6 | Abrir en solo lectura | `HistoryRepository` ejecuta el esquema al abrir | Adaptador nuevo, dependiente de `_connect`; queda una ventana entre comprobar y abrir |
+| 7 | Preregistro antes de entrenar | Los scripts no lo comprueban. Parece componible con `verify_registered_files` (solo entradas de preregistro) y `verify_prereg_precedes_training` | Deducido del código; no probado |
+| 8 | Probar el orden real | `signed_at` y `recorded_at` los declara quien registra | PR-6b no lo demuestra ni exige el ancla en `main` antes de entrenar |
+| 9 | Comparar un archivo con `C` | No hay función pública; la de Git de la gobernanza es privada | Código nuevo |
+| 10 | «Fuera del repositorio» como en D3 | La función es privada del módulo del almacén | Duplicarla o exponerla amplía los archivos tocados |
+| 11 | Rechazar la base viva | Solo se conoce `DB_PATH` de este árbol | No detecta copias manuales ni bases de otros árboles; exigir el acta lo mitiga |
+| 12 | Validación exacta del calibrador | El entrenador filtra sin exigir todos los identificadores | La garantía existe solo a través del script gobernado |
+| 13 | Copia desde un origen en WAL o bloqueado | En una sonda sintética: la copia de un origen WAL queda en WAL; tras convertirla puede quedar un `-shm`; una base en WAL sin auxiliares no se abrió en `mode=ro`; un bloqueo exclusivo dejó el backup sin avanzar | Convertir, publicar solo el archivo principal e imponer un tiempo límite |
+| 14 | Evaluar respetando el corte y el recibo | El evaluador no comprueba ninguno y abre la copia con `HistoryRepository` | Queda en el pendiente «Recibo y libro» |
+
+#### Límites
+
+- El recibo no está firmado y lo emite el proceso que describe. Muestra coherencia entre archivos; **no es una prueba independiente** de que se entrenara con esa copia.
+- No sustituye la cadena del libro, el ancla en `main` ni la evaluación.
+- La comprobación contra Git acredita que los bytes están en un commit local, no quién lo hizo, cuándo, ni que `main` lo haya aceptado.
+- Las marcas del libro las declara quien registra; el reloj es local.
+- Las funciones actuales vuelven a leer el libro y el registro candidato desde disco. Verificar antes y después no detecta un cambio revertido entre ambas lecturas, ni en esos archivos ni en la copia.
+- La garantía de vínculo es de la herramienta, no del almacén: quien pueda escribir en él puede publicar otros bytes, y el lector de PR-5 solo valida su contenido.
+- La copia y el almacén locales no son duraderos.
+- Ni la aprobación de D13 y D19 ni la fusión de PR-6a o PR-6b autorizan congelar datos reales, publicar en el almacén real, registrar un `SNAPSHOT_FROZEN`, entrenar, hacer alcanzable `ELEGIBLE` ni iniciar el Tramo 5A.
 
 ---
 
@@ -251,8 +585,8 @@ Este apartado delimita el contenido de PR-5. Como todo PR de §8, requiere autor
 - **Antes de PR-2:** D6 y D20 resueltas (ver §2) y D12 confirmada para los metadatos nuevos.
 - **Antes de PR-3:** D8 y D16 decididas para el alcance de PR-3 (ver §2). Los pendientes de D8 (§4: retirar un modelo sano, agrupar otros deportes y requisitos de la referencia del calibrador) no se deciden con esa aprobación y no forman parte del alcance de PR-3.
 - **Antes de PR-4:** D14 decidida (ver §2). D22 sigue pendiente y no forma parte del alcance de PR-4.
-- **Antes de PR-6:** decidir D13 y D19.
-- **Antes de PR-7:** decidir D11, D15 y D1.
+- **Antes de PR-6a y PR-6b:** D13 y D19 decididas; autorización y auditoría para cada uno.
+- **Antes de PR-7:** decidir D11, D15 y D1, la obligatoriedad del modo gobernado y la circularidad de hashes (§4).
 - **Antes de que PR-7 publique modelos nuevos:** definir la representación de los metadatos de inferencia (ver §4). D14 no aprueba un esquema v2.
 - **Antes de PR-8, PR-9 y PR-B:** autorización explícita y específica de cada uno (D21, D22, D23).
 - **Siempre aparte:** el desbloqueo del entrenamiento y del Tramo 5A es una decisión humana explícita y
