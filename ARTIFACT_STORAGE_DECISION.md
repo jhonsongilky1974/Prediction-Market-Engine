@@ -268,15 +268,15 @@ El esquema requerido son los 12 objetos que define `HISTORY_SCHEMA_SQL` (`src/st
 
 #### PR-6a: copia y acta
 
-**Destino.** Es una ruta absoluta cuyo directorio padre existe. El destino no existe de ninguna forma, tampoco como enlace roto. Se resuelven los enlaces y `..`, y ni el destino ni un ancestro puede ser físicamente (dispositivo e inodo) la raíz del repositorio del código (criterio de D3). Se comprueba antes de crearlo y otra vez después; si no puede comprobarse, se rechaza. No se examinan otros árboles de trabajo.
+**Destino.** Es una ruta absoluta cuyo directorio padre existe. El destino no existe de ninguna forma, tampoco como enlace roto. Se resuelven los enlaces y `..`, y ni el destino ni un ancestro puede ser físicamente (dispositivo e inodo) la raíz del repositorio del código (criterio de D3). Se comprueba antes de crearlo y otra vez después; si no puede comprobarse, se rechaza. No se examinan otros árboles de trabajo. **Mientras dura `freeze`, el destino es privado y de uso exclusivo de esa ejecución:** ningún otro proceso debe crear, cambiar ni borrar nada en él.
 
 **Creación, en este orden**
 
 1. Obtiene el estado de Git (ver «Acta») y comprueba el destino. Crea el destino con permisos `0700` y, dentro, un directorio temporal privado `0700`. Si el destino ya existe, termina sin tocarlo.
-2. Prepara la copia en el temporal con la API de backup de SQLite, según «Origen» y «Espera por bloqueos».
+2. Crea en el temporal `frozen.db` vacío y en exclusiva (ver «Identidad de la copia temporal») y prepara la copia sobre ese mismo archivo con la API de backup de SQLite, sin permitir que SQLite cree otro (`mode=rw`), según «Origen» y «Espera por bloqueos».
 3. Sobre la copia temporal fija el modo de diario `delete` y comprueba en la cabecera que no es WAL. La cierra. Comprueba integridad y esquema requerido, y cuenta las filas, con una conexión `mode=ro`.
-4. Deja la copia en `0444` y la sincroniza con `fsync`.
-5. La publica como `frozen.db` con un enlace que no sobrescribe, y retira el directorio temporal con todo su contenido: los auxiliares que hayan quedado en él no se publican. Sincroniza el destino y su padre, y comprueba que la copia tiene un solo enlace físico y que no existe `frozen.db-journal`, `frozen.db-wal` ni `frozen.db-shm`.
+4. Deja la copia en `0444` y la sincroniza con `fsync`, ambas cosas por su descriptor.
+5. La publica como `frozen.db` con un enlace que no sobrescribe, y retira del temporal lo que esta ejecución creó (la copia y sus auxiliares de SQLite) y el directorio: esos auxiliares no se publican. Sincroniza el destino y su padre, y comprueba que la copia tiene un solo enlace físico y que no existe `frozen.db-journal`, `frozen.db-wal` ni `frozen.db-shm`.
 6. Escribe el acta en un temporal creado en exclusiva, la sincroniza, la publica como `freeze_record.json` con un enlace que no sobrescribe, retira su temporal y sincroniza el destino.
 
 Nunca se publica renombrando. `fsync` no garantiza durabilidad física ni cambia que la copia local no sea duradera.
@@ -320,18 +320,29 @@ La herramienta no escribe el archivo principal del origen, su `-wal` ni su diari
 
 | Situación | Efecto |
 |---|---|
-| Fallo antes de enlazar `frozen.db` | Se retiran los temporales y el destino vacío creado por esa ejecución; código 2 |
+| Fallo previsto antes de enlazar `frozen.db` | Se retiran los temporales y el destino vacío creado por esa ejecución; código 2 |
+| Excepción inesperada o interrupción capturable antes de enlazar `frozen.db` | Se intenta la misma limpieza, se informa lo que quede y la excepción se propaga; no se garantiza el código 2 |
 | Fallo después de enlazar `frozen.db` y antes de enlazar el acta, sin colisión de nombre | La copia queda intacta; no se borra ni se modifica; no hay `freeze_record.json`; código 4 y aviso de copia incompleta |
 | Falla el enlace del acta porque `freeze_record.json` ya está ocupado | La copia queda intacta; el archivo ajeno se conserva sin modificarlo ni retirarlo; código 4 y aviso de que esta ejecución no publicó su acta |
 | Fallo después de enlazar el acta, con retirada del acta lograda | La copia queda intacta y sin `freeze_record.json`; código 4 y aviso de copia incompleta |
 | Fallo después de enlazar el acta, sin poder retirarla | Código 4; se informa qué quedó (copia, acta y temporales); **no se declara éxito** |
-| Muerte del proceso tras enlazar la copia | Sin garantía sobre lo que queda: la copia y, según el momento, el acta o un temporal |
+| Terminación no capturable, en cualquier momento | Sin garantía de limpieza, de estado final ni de código de salida; pueden quedar el destino, temporales, la copia y el acta |
 | Reintento sobre el mismo destino | Rechazado, código 2, sin cambiar nada |
 | Reintento correcto | Con un destino nuevo, que genera copia y acta nuevas |
 
-**Solo se puede retirar un acta que esta misma ejecución haya enlazado.**
+**Errores e interrupciones.** Son fallos previstos los de argumentos, destino, Git, entrada y salida, SQLite, comprobaciones y plazo; cualquier otra excepción es inesperada. **El código 4 aplica a los fallos posteriores a la publicación de `frozen.db` que `freeze` logra reportar**, también una excepción inesperada o una interrupción capturable: informa la causa y sigue la fila de la tabla que corresponda. Como la interrupción puede llegar justo después de un enlace, la fase se decide comprobando si el archivo presente en el destino es el que esta ejecución enlazó, no por una marca interna. Es capturable la interrupción que la herramienta recibe como excepción (por ejemplo, `KeyboardInterrupt`). `SIGKILL`, un corte de energía o una señal que no llegue como excepción (por omisión, `SIGTERM`) son terminaciones no capturables. Una interrupción que llegue cuando la herramienta ya no la captura (por ejemplo, entre que `freeze` termina y el proceso sale), o una nueva interrupción que impida completar la limpieza o devolver el código, tampoco ofrecen garantías: puede quedar el acta presente con otro código o sin ninguno. En todos esos casos rige la regla operativa.
 
-**Regla operativa ante un código 4.** Si `freeze` devuelve 4, ese destino **no se usa para el flujo gobernado, aunque `verify` devuelva 0**. Se repite `freeze` en un destino nuevo y se usa la copia de una ejecución que devuelva 0. `verify` comprueba los archivos presentes: **no puede inferir el código de salida de la ejecución original**. Esta regla obliga a quien opera; no añade ningún marcador ni ningún requisito de implementación a PR-6b.
+**Solo se retira lo que la ejecución creó.** Un temporal se retira solo si consta, por dispositivo e inodo, que lo creó esa ejecución. Si su nombre ya estaba ocupado, la identidad no coincide o no puede confirmarse, o el directorio temporal contiene algo distinto de la copia y sus auxiliares de SQLite, eso se conserva y se informa: código 2 antes de publicar la copia y 4 después. Como en el acta, la comprobación y el borrado no son atómicos.
+
+**Identidad de la copia temporal.** `frozen.db` se crea vacío y en exclusiva dentro del temporal, y su identidad (dispositivo e inodo) se toma con `fstat` del descriptor de creación, que se mantiene abierto hasta que termina la ejecución. Debe seguir coincidiendo antes de escribir en él, antes de calcular el acta, antes de publicar la copia y antes de retirarlo; la copia publicada debe tener esa misma identidad. Si la identidad falta o no coincide, el archivo se conserva, se informa y no se retira nada más de ese temporal: código 2 antes de publicar la copia y 4 después.
+
+**Excepción: auxiliares de SQLite.** `frozen.db-journal`, `frozen.db-wal` y `frozen.db-shm` los crea SQLite y su identidad no puede confirmarse. Se retiran por nombre, solo esos tres y solo dentro del directorio temporal privado y exclusivo cuya identidad esté confirmada; si no puede confirmarse, no se retira nada de su contenido. Esta excepción descansa en el uso exclusivo.
+
+**Sin protección atómica.** Cada comprobación de identidad y la operación que la sigue (escribir, leer, enlazar o borrar) son pasos separados: el diseño no protege frente a sustituciones concurrentes.
+
+**Solo se puede retirar un acta que esta misma ejecución haya enlazado.** Justo antes de retirarla se comprueba que el dispositivo y el inodo de `freeze_record.json` son los del temporal que esta ejecución enlazó. Si la identidad no puede confirmarse, porque no coincide o porque no puede comprobarse, **el acta se conserva**, se informa qué quedó y el código es 4. Se mantiene la prohibición de sobrescribir o retirar un archivo ajeno. **Límite:** la comprobación y el borrado no son atómicos. El uso exclusivo del destino es la condición bajo la que se opera; si otro proceso la incumple y sustituye el archivo entre ambos, la herramienta podría retirar un archivo ajeno. El diseño no cierra esa ventana y la admite.
+
+**Regla operativa.** Si el operador no recibe un **código 0** de `freeze` (porque devolvió 2 o 4, porque se propagó una excepción o una interrupción, o porque no le llegó ningún código), **no usa ese destino para el flujo gobernado, aunque `verify` devuelva 0**. Se repite `freeze` en un destino nuevo y se usa la copia de una ejecución cuyo código 0 haya recibido. `verify` comprueba los archivos presentes: **no puede inferir el código de salida de la ejecución original**. Esta regla obliga a quien opera; no añade ningún marcador ni ningún requisito de implementación a PR-6b.
 
 La herramienta no genera un acta para una copia ya huérfana: no puede reconstruir el momento ni el origen del congelado. Retirar una copia incompleta es una acción manual del propietario. La herramienta no borra copias publicadas (D10) ni las declara duraderas (D1, D11).
 
@@ -342,7 +353,7 @@ La herramienta no genera un acta para una copia ya huérfana: no puede reconstru
 1. El destino es un directorio real que contiene exactamente esos dos archivos, ambos regulares. Cualquier auxiliar, temporal o archivo ajeno lo incumple.
 2. Antes de abrir SQLite: `frozen.db` está en `0444` con un solo enlace; el acta es válida; coinciden el tamaño y el SHA-256; y la cabecera no es WAL.
 3. Con `mode=ro`: integridad, esquema requerido y recuentos. Cierra.
-4. Los bytes, el listado del directorio y los metadatos de ambos archivos (tipo, permisos, dispositivo, inodo, número de enlaces, tamaño, `mtime` y `ctime`) son idénticos a los del inicio, tanto si la verificación pasa como si falla. **`atime` queda fuera de la comparación.**
+4. Los bytes, el listado del directorio y los metadatos de ambos archivos (tipo, permisos, dispositivo, inodo, número de enlaces, tamaño, `mtime` y `ctime`) son idénticos a los del inicio, tanto si la verificación pasa como si falla. **`atime` queda fuera de la comparación.** La memoria está acotada: la copia se lee por tramos, del acta se leen como máximo 65537 bytes y no se lee el contenido de ningún otro archivo.
 
 Devuelve **2** ante cualquier incumplimiento, falta, archivo no legible o argumento inválido. Nunca devuelve 4. Los errores inesperados se propagan.
 
