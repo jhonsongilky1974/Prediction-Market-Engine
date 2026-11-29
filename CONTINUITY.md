@@ -4930,6 +4930,46 @@ La validación de `dataset_manifest_ref` desde un paquete y las demás comprobac
 
 ---
 
+## 0.54 CIERRE FORMAL DEL PR #21: resolución de manifiestos de instantánea por clave desde el almacén (PR-5) (2026-11-29)
+
+Registra el cierre Git del PR #21, la implementación de PR-5. §0.38–§0.53 se conservan sin modificar.
+
+### PR y merge
+
+- **PR #21**: "feat: resolve calibration snapshot manifests from storage" — https://github.com/jhonsongilky1974/Prediction-Market-Engine/pull/21
+- **Fusionado en `main` el 29 de noviembre de 2026 a las 13:09:31 UTC según GitHub.**
+- **Merge commit**: `3cb417ca1dc5bb7045475e7f2a3d05184836cb6a`. **Primer padre** `d0914ce8efdf6d64e24fe2df312a1a6d4bea2fdf` y **segundo padre** `e31d88d0fb8aba63b1eae6aad82f46d37d3f211a`.
+- **Alcance del merge**: frente a su primer padre cambian **únicamente** los seis archivos revisados (**+1205 −27**): `governance/calibration/README.md`, `scripts/evaluate_tennis_calibrator.py`, `src/evaluation/calibration_governance.py`, `src/evaluation/snapshot_resolution.py`, `tests/unit/test_local_filesystem_store.py` y `tests/unit/test_snapshot_resolution.py`. El árbol de la fusión **coincide con el del segundo padre**.
+- **Cierre local verificado**: `main` local avanzó por fast-forward hasta el merge commit y quedó en 0/0 frente a `origin/main`.
+
+### Qué permite PR-5
+
+- **Resolver manifiestos de instantánea por clave desde el almacén**, conservando la lectura por ruta.
+- **El modo por clave comprueba el tamaño, el SHA-256 y el formato canónico** del manifiesto.
+- **Si falta acceso al almacén**, informa que el manifiesto quedó **sin verificar** y devuelve el **código 3**.
+- **`register` no escribe en el libro si falla la resolución.**
+- **`evaluate` rechaza un manifiesto distinto devuelto bajo la misma clave en la segunda lectura.**
+
+### Validación
+
+Son dos ejecuciones distintas, sobre estados distintos de las pruebas:
+
+- **Archivo final `tests/unit/test_snapshot_resolution.py`: 81 pruebas aprobadas.**
+- **Suite completa, anterior al último ajuste de pruebas: 3380 aprobadas y 20 omitidas.** **No se repitió** tras ese ajuste ni durante la sincronización de `main`.
+
+### Referencias históricas desactualizadas
+
+§0.53 se conserva intacta, pero sus afirmaciones de que **PR-5 no se había iniciado** y de que **`docs/pr-5-snapshot-scope` aún existía** quedaron desactualizadas: PR-5 se fusionó mediante el PR #21 y la rama documental se eliminó en local y en `origin`.
+
+### Estado operativo
+
+- **`governance/calibration/ledger.jsonl` sigue sin existir** y el registro de producción conserva el prefijo `a1662c88`.
+- **La fusión no autoriza registrar un `SNAPSHOT_FROZEN` real.**
+- **`ELEGIBLE`, el entrenamiento y el Tramo 5A siguen BLOQUEADOS.**
+- **La rama `feat/pr-5-snapshot-resolution` aún existe en local y en `origin`.**
+
+---
+
 ## 0. CIERRE FORMAL DE FASE 2 (2026-07-26)
 
 **Fase 2 queda declarada oficialmente cerrada.** Los 13 pasos de
