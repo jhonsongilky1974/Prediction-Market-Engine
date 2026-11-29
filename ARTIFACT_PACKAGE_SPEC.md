@@ -136,7 +136,7 @@ consulta el registro, no activa ningún modelo y no decide nada sobre su calidad
 | `base_model_ref`: que el manifiesto base exista, verifique como paquete, tenga el `model_version` declarado, sea un modelo base y esté aprobado; ciclos | **No** | PR-3 (registro) y PR-4 (cargadores) |
 | `dataset_manifest_ref`: formato de `key` y de `schema_version`, **sin leer el blob** | Sí | — |
 | Resolución del manifiesto de instantánea desde el libro (`SNAPSHOT_FROZEN` por `manifest_key`): PR-5 valida el contenido del manifiesto al resolverlo (existencia del blob, formato y versión de esquema, límite de tamaño, hashes de las listas y `snapshot_id` del propio manifiesto) | **No** | PR-5 |
-| Construcción y publicación del manifiesto de instantánea (congelado de datos y herramienta del manifiesto) | No | PR-6 (alcance documentado en `ARTIFACT_STORAGE_DECISION.md` §8, sin cambios) |
+| Construcción y publicación del manifiesto de instantánea (congelado de datos y herramienta del manifiesto) | No | PR-6b para la construcción y publicación del manifiesto; PR-6a para el congelado de datos (ARTIFACT_STORAGE_DECISION.md §8.2) |
 | `dataset_manifest_ref` comprobado desde un paquete: existencia del blob, formato y versión de esquema esperados, hashes de las listas y `snapshot_id`, y que la clave concuerde con el manifiesto registrado en el libro. PR-5 valida ese contenido al resolver el manifiesto desde el libro, pero no lo comprueba a partir del `dataset_manifest_ref` de un paquete | **No** | Fuera de PR-5. **Aplazada** |
 | Verificación de paquetes de base y calibrador por el libro (referencias de paquetes) | No | **Aplazada** |
 | Cruce de las métricas de validación del calibrador con el artefacto | No | **Aplazada** |
