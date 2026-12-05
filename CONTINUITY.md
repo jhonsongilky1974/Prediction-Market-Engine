@@ -5071,6 +5071,49 @@ Registra el cierre Git del PR #24, la implementación de PR-6a. §0.38–§0.56 
 - **No se registró ningún `SNAPSHOT_FROZEN` real.**
 - **No se inició entrenamiento.** `ELEGIBLE`, el entrenamiento real y el Tramo 5A **siguen BLOQUEADOS**.
 
+
+## 0.58 CIERRE FORMAL DEL PR #25: entrenamiento gobernado, recibo y publicador del manifiesto (PR-6b) (2026-12-05)
+
+Registra el cierre Git del PR #25, la implementación de PR-6b. §0.38–§0.57 se conservan sin modificar.
+
+### PR y merge
+
+- **PR #25**: "feat: entrenamiento gobernado de tenis, recibo de ejecución y publicador del manifiesto (PR-6b)" — https://github.com/jhonsongilky1974/Prediction-Market-Engine/pull/25
+- **Fusionado en `main` el 5 de diciembre de 2026 a las 20:26:13 UTC** (fecha del commit de fusión creado por GitHub).
+- **Merge commit**: `6deed8a6ca23297259a1ad5a509928abb84cc3d7`. **Primer padre** `3811274fb92ce28bdf775114b900b2dd1c127087` y **segundo padre** `7deefaab4ffcbba21be38fe74ac6ebe8d8e2d86e`.
+- **Alcance del merge**: frente a su primer padre cambian **únicamente** los 16 archivos revisados (**+4373 −19**): 12 nuevos (`scripts/publish_snapshot_manifest.py`; `src/evaluation/{committed_files,readonly_history,snapshot_publisher,training_run_receipt}.py`; `tests/unit/{governed_run_factories,test_committed_files,test_cutoff_verifier,test_governed_scripts,test_readonly_history,test_snapshot_publisher,test_training_run_receipt}.py`) y 4 modificados (`governance/calibration/README.md`, `scripts/train_tennis_calibrator.py`, `scripts/train_tennis_model.py`, `tests/unit/test_local_filesystem_store.py`). El árbol de la fusión (`1d25469583c282c6608de944a005f9ae263f2fa7`) **coincide con el del segundo padre**.
+- **Cierre local verificado**: `main` local avanzó por fast-forward hasta el merge commit y `origin/main` apunta a él.
+
+### Alcance de PR-6b
+
+- **`ARTIFACT_STORAGE_DECISION.md` §8.2** es la fuente de verdad; no se modificó.
+- **`--db-path`** abre la base solo en lectura (`ReadOnlyHistoryRepository`, `mode=ro`, sin ejecutar el esquema, WAL y auxiliares rechazados). Sin `--db-path` los scripts se comportan como antes; con `--db-path` sin `--governed` no hay recibo y el publicador rechaza esa salida.
+- **Modo gobernado** (`--governed`) en `train_tennis_model.py` y `train_tennis_calibrator.py`: verificador de corte (UTC explícito, sin filtrar filas), archivos de gobierno comprometidos en el commit `C` fijado al empezar, directorio de intento con bloqueo, tabla de fallos (códigos 0, 2 y 4; `invalid/<run_id>/`) y **recibo JSON canónico publicado como último efecto**.
+- **`scripts/publish_snapshot_manifest.py`**: simulación por omisión; `--publish` escribe en el almacén. Construye el manifiesto solo desde el recibo base y lo reconstruido, y **propone** la carga de `SNAPSHOT_FROZEN` sin registrarla.
+- **Límites declarados**: el recibo no está firmado; el corte no certifica `features_json` ni `normalized_record_json`; los archivos comprometidos acreditan un commit local, no su aceptación en `main`; el `git_commit` del recibo puede no estar en `main` aunque las cuatro entradas del intento sí lo estén.
+
+### Orden verificado en C
+
+- **El publicador exige el mismo `C` que el recibo base** (`HEAD == git_commit`) y no requiere `SNAPSHOT_FROZEN` ni `BASE_TRAINED`. El orden es: firmar y comprometer el libro (C) → ejecución base → publicador con `HEAD` aún en C → registrar `SNAPSHOT_FROZEN` y `BASE_TRAINED` y comprometer.
+- **Pruebas** (`tests/unit/test_snapshot_publisher.py`): L2 (libro con solo `PREREG_SIGNED`), L4 (la simulación no cambia nada), L5 (`--publish` y luego los pasos 5 y 6 aceptados), L8 (pasos 1 a 10 en un repositorio temporal) y L9 (libro, almacén y `data/` reales intactos).
+- **Tras comprometer las entradas 5 y 6**, el publicador rechaza el `HEAD` nuevo; repetirlo exige `git checkout <git_commit del recibo>` en estado detached, que no mueve ramas. Lo ejercita `assert_publisher_still_accepts_the_base` (`tests/unit/test_training_run_receipt.py`). **Ninguna prueba afirma explícitamente** que `main` y el libro de la rama no cambian en ese checkout; se sostiene por construcción.
+
+### Validación
+
+- **Suite completa local sobre `7deefaab4ffcbba21be38fe74ac6ebe8d8e2d86e`**, cuyo árbol es el de la fusión: **3939 aprobadas, 0 fallidas y 20 omitidas**.
+- **Base real bloqueada, incluidos los subprocesos**: `sandbox-exec` denegando lectura de contenido, metadatos de archivos y escritura en `data/engine.db*` y `data/backups/` (se permite solo el `stat` del directorio `data/backups`, que `config/settings.py` hace al importar), verificado antes con un señuelo; más la guardia sobre `sqlite3.connect` para `data/`. `git diff --check` limpio.
+- **Ninguna denegación sobre `engine.db` ni sobre un archivo de respaldo.** Solo `git` listó `data/backups/` (benigno); las denegaciones de Python correspondieron a un primer intento fallido de recolección con un perfil más estricto.
+- **Sin checks de CI**: el repositorio no tiene workflows y el PR mostraba 0 checks. La evidencia es la suite local.
+- **No se repitieron pruebas** al sincronizar `main` ni para este cierre.
+
+### Pendiente y fuera del alcance
+
+- **§11 del contrato** es una lista de datos no verificados y no bloquea el PR. Sigue sin observarse que dos entrenamientos en el mismo segundo se sobrescriban (el modo gobernado lo evita por construcción; el no gobernado con `--models-dir` conserva ese riesgo), y D13 no se ha medido con datos reales.
+- **Requiere código**: firma o prueba independiente del recibo; comprobar que el `git_commit` del recibo está en `main`; almacenamiento durable (D1 parcial, D11); evaluador que respete corte y recibo (límite 14); deuda D-3 y MLB.
+- **Requiere validación o autorización**: congelar la base real, entrenar con datos reales, publicar en el almacén real, firmar el preregistro real y registrar el `SNAPSHOT_FROZEN` real, medir D13.
+- **`ELEGIBLE` sigue exigiendo una carga segura aparte.** El entrenamiento real y el Tramo 5A **siguen BLOQUEADOS**; la fusión no los autoriza. **PR-7 no se inició.**
+- **No se usaron datos reales**, no se publicó en el almacén real y no se registró ningún `SNAPSHOT_FROZEN` real.
+
 ---
 
 ## 0. CIERRE FORMAL DE FASE 2 (2026-07-26)
