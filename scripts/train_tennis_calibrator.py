@@ -26,53 +26,122 @@ opción, el script usa el registro real (hoy sin ningún modelo `ALLOWED`, por l
 no ajusta nada). Este script NUNCA emite un veredicto ni promueve: el veredicto lo
 emite `scripts/evaluate_tennis_calibrator.py`.
 
+`--db-path RUTA` (PR-6b) abre la base indicada SOLO EN LECTURA (sin ejecutar el esquema ni crear nada). Sin
+`--governed` no produce recibo y no habilita ningún entrenamiento real.
+
+Modo gobernado (`--governed`, PR-6b; contrato en `ARTIFACT_STORAGE_DECISION.md` §8.2): exige `--db-path`
+(`<copia>/frozen.db`), `--freeze-record`, `--cutoff-utc`, `--prereg-id`, `--ledger` (exactamente
+`governance/calibration/ledger.jsonl`), `--attempt-dir` y `--candidate-registry` (directamente en
+`governance/calibration/candidates/`); rechaza `--models-dir`. Exige el recibo base válido en `<attempt-dir>/receipts/`
+y que `<attempt-dir>/models/` contenga exactamente los archivos del modelo base que ese recibo respalda. Publica
+`calibrator_run_receipt.json` como último efecto. Un fallo del calibrador no toca el modelo base ni su recibo.
+Códigos: 0 completado o sin ajustar (sin artefactos ni recibo), 2 precondición incumplida o fallo con limpieza
+lograda, 4 no se pudieron mover todos los archivos a `invalid/`.
+
 Uso:
     source .venv/bin/activate
     python scripts/train_tennis_calibrator.py [--cv-folds 5] [--models-dir data/models] \\
         [--candidate-registry governance/calibration/candidates/<id>.json] [--ledger governance/calibration/ledger.jsonl]
+    python scripts/train_tennis_calibrator.py --governed --db-path COPIA/frozen.db --freeze-record COPIA/freeze_record.json \\
+        --cutoff-utc 2026-01-31T00:00:00Z --prereg-id ID --ledger governance/calibration/ledger.jsonl \\
+        --attempt-dir /ruta/intento --candidate-registry governance/calibration/candidates/<id>.json
 """
 from __future__ import annotations
 
 import argparse
 import sys
 from pathlib import Path
+from typing import Optional, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from config.settings import DATA_MODELS_DIR
+from config.settings import DATA_MODELS_DIR, DB_PATH, PROJECT_ROOT
 from src.calibration.tennis_calibrator_training import DEFAULT_CV_FOLDS, train_tennis_calibrator
 from src.evaluation.calibration_governance import DEFAULT_LEDGER_PATH, GovernanceError
 from src.evaluation.candidate_registry import load_candidate_registry
+from src.evaluation.readonly_history import ReadOnlyHistoryError, ReadOnlyHistoryRepository
+from src.evaluation.training_run_receipt import EXIT_REJECTED, run_governed_calibrator
 from src.models.base import ModelStatus
 from src.storage.history_repository import HistoryRepository
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+_GOVERNED_ONLY = ("freeze_record", "cutoff_utc", "prereg_id", "attempt_dir")
+_GOVERNED_REQUIRED = ("db_path", *_GOVERNED_ONLY, "ledger", "candidate_registry")
+
+
+def _argument_problem(args: argparse.Namespace) -> Optional[str]:
+    """Combinación de argumentos inválida (código 2, sin tocar nada), o `None`."""
+    if not args.governed:
+        extra = [name for name in _GOVERNED_ONLY if getattr(args, name) is not None]
+        if extra:
+            return "solo valen con --governed: " + ", ".join("--" + name.replace("_", "-") for name in extra)
+        return None
+    missing = [name for name in _GOVERNED_REQUIRED if getattr(args, name) is None]
+    if missing:
+        return "--governed exige: " + ", ".join("--" + name.replace("_", "-") for name in missing)
+    if args.models_dir is not None:
+        return "--governed rechaza --models-dir: la salida va a <attempt-dir>/models"
+    return None
+
+
+def main(
+    argv: Optional[Sequence[str]] = None, repo_root: Path = PROJECT_ROOT, live_db_path: Path = DB_PATH
+) -> int:
+    """`repo_root` y `live_db_path` solo los inyectan las pruebas: no son argumentos de línea de órdenes."""
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cv-folds", type=int, default=DEFAULT_CV_FOLDS)
-    parser.add_argument("--models-dir", type=Path, default=DATA_MODELS_DIR)
+    parser.add_argument("--models-dir", type=Path, default=None)
     parser.add_argument(
         "--candidate-registry", type=Path, default=None,
         help="registro candidato explícito (clave candidate_models); sin él se usa el registro real de producción",
     )
-    parser.add_argument("--ledger", type=Path, default=DEFAULT_LEDGER_PATH)
-    args = parser.parse_args()
+    parser.add_argument("--ledger", type=Path, default=None)
+    parser.add_argument("--db-path", type=Path, default=None, help="base SQLite a abrir SOLO en lectura")
+    parser.add_argument("--governed", action="store_true", help="modo gobernado con recibo (PR-6b)")
+    parser.add_argument("--freeze-record", type=Path, default=None)
+    parser.add_argument("--cutoff-utc", default=None)
+    parser.add_argument("--prereg-id", default=None)
+    parser.add_argument("--attempt-dir", type=Path, default=None)
+    args = parser.parse_args(argv)
+
+    problem = _argument_problem(args)
+    if problem is not None:
+        print(f"RECHAZADO (fail-closed; no se escribió nada): {problem}", file=sys.stderr, flush=True)
+        return EXIT_REJECTED
+    if args.governed:
+        return run_governed_calibrator(
+            repo_root=repo_root, live_db_path=live_db_path, db_path=args.db_path, freeze_record=args.freeze_record,
+            cutoff_utc=args.cutoff_utc, prereg_id=args.prereg_id, ledger=args.ledger, attempt_dir=args.attempt_dir,
+            candidate_registry=args.candidate_registry, cv_folds=args.cv_folds,
+            entrypoint="scripts/train_tennis_calibrator.py",
+        )
+
+    models_dir = args.models_dir if args.models_dir is not None else DATA_MODELS_DIR
+    ledger = args.ledger if args.ledger is not None else DEFAULT_LEDGER_PATH
 
     registry = None
     if args.candidate_registry is not None:
         try:
-            registry = load_candidate_registry(args.candidate_registry, models_dir=args.models_dir, ledger_path=args.ledger)
+            registry = load_candidate_registry(args.candidate_registry, models_dir=models_dir, ledger_path=ledger)
         except GovernanceError as exc:
             print(f"ERROR (fail-closed): registro candidato rechazado -- {exc}", file=sys.stderr)
             return 2
         print(f"Registro candidato verificado: {args.candidate_registry}")
 
-    hist = HistoryRepository()
+    if args.db_path is not None:
+        try:
+            hist = ReadOnlyHistoryRepository(args.db_path)
+        except ReadOnlyHistoryError as exc:
+            print(f"RECHAZADO (fail-closed; no se creó ni modificó nada): {exc}", file=sys.stderr, flush=True)
+            return EXIT_REJECTED
+        print("SIN --governed: esta ejecución no produce recibo; PR-6b no aceptará su salida.")
+    else:
+        hist = HistoryRepository()
     print(f"History DB: {hist.db_path}")
     print(f"Ajustando calibrador Platt de tenis (cv_folds={args.cv_folds})...")
 
     status, artifact, warnings = train_tennis_calibrator(
-        hist, models_dir=args.models_dir, cv_folds=args.cv_folds, registry=registry
+        hist, models_dir=models_dir, cv_folds=args.cv_folds, registry=registry
     )
 
     print(f"\nstatus: {status.value}")

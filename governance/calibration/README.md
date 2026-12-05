@@ -208,6 +208,53 @@ copia huérfana. Retirar un destino es
 una acción manual. **La copia es privada y local: no es almacenamiento duradero** (D1 parcial, D11
 pendiente), y `fsync` no cambia eso.
 
+## Entrenamiento gobernado, recibo y publicador del manifiesto (PR-6b)
+
+Contrato: `ARTIFACT_STORAGE_DECISION.md` §8.2. Uso manual y sobre una copia verificada por PR-6a; nunca sobre
+`data/engine.db` ni sus respaldos, y nunca desde un LaunchAgent. **Esto no autoriza entrenar con datos reales,
+publicar en el almacén real ni registrar `SNAPSHOT_FROZEN`; `ELEGIBLE` y el Tramo 5A siguen bloqueados.**
+
+Orden de los pasos (cada uno puede rechazarse; ninguno se salta):
+
+1. `freeze_training_db.py freeze` (PR-6a) y `verify`, con código 0.
+2. `train_tennis_model.py --governed ...` con la copia, el acta, `--cutoff-utc`, `--prereg-id`, el libro
+   (`governance/calibration/ledger.jsonl`) y `--attempt-dir` (fuera del repositorio, existente). Escribe en
+   `<attempt-dir>/models/` y publica `<attempt-dir>/receipts/base_run_receipt.json` como último efecto.
+3. `publish_snapshot_manifest.py ...` (simulación por omisión; `--publish` escribe en el almacén de
+   `PME_ARTIFACT_STORE_ROOT`). Construye el manifiesto solo desde el recibo y lo reconstruido, y **propone** la carga de
+   `SNAPSHOT_FROZEN`; no la registra.
+4. Registro de `SNAPSHOT_FROZEN` y `BASE_TRAINED` con `register_entry` (pasos 5 y 6, a mano).
+5. `train_tennis_calibrator.py --governed ... --candidate-registry governance/calibration/candidates/<archivo>`
+   y `CALIBRATOR_TRAINED` (pasos 8 y 9), antes de la evaluación (paso 10).
+
+```bash
+python scripts/train_tennis_model.py --governed --db-path COPIA/frozen.db --freeze-record COPIA/freeze_record.json \
+    --cutoff-utc 2026-01-31T00:00:00Z --prereg-id ID --ledger governance/calibration/ledger.jsonl --attempt-dir /ruta/intento
+```
+
+```bash
+python scripts/publish_snapshot_manifest.py --db-path COPIA/frozen.db --freeze-record COPIA/freeze_record.json \
+    --attempt-dir /ruta/intento --ledger governance/calibration/ledger.jsonl --prereg-id ID --attempt-id ID_INTENTO
+```
+
+- **Sin `--governed`**, `--db-path` solo abre la base en lectura y no produce recibo; el publicador rechaza esa salida.
+  Sin `--db-path` el comportamiento de los scripts no cambia.
+- **Solo lectura**: `ReadOnlyHistoryRepository` abre con `mode=ro`, no ejecuta el esquema ni crea nada y rechaza WAL y
+  archivos auxiliares antes de abrir. El SHA-256 de la copia se verifica antes de abrir y tras la última lectura.
+- **Corte (`--cutoff-utc`)**: UTC explícito, sin fracciones, no posterior a `frozen_at_utc`. Cualquier fila candidata con
+  una marca temporal ambigua o posterior al corte aborta la ejecución; no se filtra nada. **No certifica** el contenido de
+  `features_json` ni de `normalized_record_json`.
+- **Archivos comprometidos**: libro, preregistro y registro candidato deben estar en el commit `HEAD` fijado al empezar,
+  con los mismos bytes en disco y sin coincidir con reglas de exclusión. Acredita un commit LOCAL; no que `main` lo
+  aceptara. El `git_commit` de un recibo puede no estar en `main` aunque las cuatro entradas sí lo estén (límite conocido).
+- **Recibo**: JSON canónico, sin rutas ni métricas, **sin firma**: no prueba por sí solo el entrenamiento.
+- **El publicador exige el mismo commit `C`** que el recibo base (`HEAD == git_commit`): se ejecuta antes de comprometer
+  entradas posteriores del libro, o tras volver a ese commit.
+- **Fallos**: precondición incumplida → código 2 sin escribir; `INSUFFICIENT_HISTORY` → código 0 sin artefactos ni
+  recibo; fallo tras escribir y antes del recibo → los archivos de esa ejecución pasan a `invalid/<run_id>/` (código 2);
+  si no se pueden mover todos → código 4 con la lista; fallo tras `put` en el almacén → código 4 (verifica antes de
+  registrar). **Sin código 0 no uses esa salida.**
+
 ## Test: una sola lectura
 
 `read_held_out_once` es el único acceso: exige un `ELEGIBLE_PRELIMINAR`, rechaza una segunda
@@ -251,6 +298,7 @@ rechazaría todo (falta `models`). Se pasa con `scripts/train_tennis_calibrator.
 
 ## Fuera de alcance
 
-Entrenamiento, almacenamiento de blobs, promoción y cableado. El entrenamiento permanece
+Almacenamiento duradero de blobs, promoción y cableado. El entrenamiento con datos reales permanece
 BLOQUEADO hasta que exista almacenamiento duradero y verificable para datasets congelados,
-modelos y demás blobs.
+modelos y demás blobs, y hasta una autorización aparte (PR-6b solo habilita el flujo gobernado
+sobre copias; no lo ejecuta con datos reales).
