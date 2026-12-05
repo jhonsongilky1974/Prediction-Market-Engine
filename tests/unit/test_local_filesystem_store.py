@@ -1244,6 +1244,7 @@ def test_nothing_in_src_scripts_or_config_imports_the_store_automatically_and_th
         (lfs._REPO_ROOT / "src" / "models" / "package_loaders.py").resolve(),
         (lfs._REPO_ROOT / "src" / "evaluation" / "snapshot_resolution.py").resolve(),
         (lfs._REPO_ROOT / "src" / "evaluation" / "snapshot_publisher.py").resolve(),  # PR-6b: único publicador
+        (lfs._REPO_ROOT / "src" / "storage" / "replica.py").resolve(),  # PR-1b: réplica, auditoría y restauración
     }
     offenders = []
     for top in ("src", "scripts", "config"):
