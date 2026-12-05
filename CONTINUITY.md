@@ -5114,6 +5114,46 @@ Registra el cierre Git del PR #25, la implementación de PR-6b. §0.38–§0.57 
 - **`ELEGIBLE` sigue exigiendo una carga segura aparte.** El entrenamiento real y el Tramo 5A **siguen BLOQUEADOS**; la fusión no los autoriza. **PR-7 no se inició.**
 - **No se usaron datos reales**, no se publicó en el almacén real y no se registró ningún `SNAPSHOT_FROZEN` real.
 
+## 0.59 CIERRE FORMAL DEL PR #26: réplica verificada, auditoría por re-hash y restauración del almacén (PR-1b) (2026-12-05)
+
+Registra el cierre Git del PR #26, que implementa el alcance de **PR-1b** del contrato. §0.38–§0.58 se conservan sin modificar.
+
+### PR y merge
+
+- **PR #26**: "feat: réplica verificada, auditoría por re-hash y restauración del almacén (PR-1b)" — https://github.com/jhonsongilky1974/Prediction-Market-Engine/pull/26
+- **Fusionado en `main` el 5 de diciembre de 2026 a las 22:17:50 UTC** (fecha del commit de fusión creado por GitHub; GitHub lo muestra como fusionado, base `main`).
+- **Merge commit**: `00cac0aeed5ad77bd400e93dba128773104884ab`. **Primer padre** `1ecb21cbd715b0387f446a4eb834c319a956e92d` y **segundo padre** `d55909e776d901cc359b3d16b76c51369089b987`.
+- **Alcance del merge**: frente a su primer padre cambian **únicamente** los 5 archivos revisados (**+1168 −0**): 4 nuevos (`ARTIFACT_REPLICA_RUNBOOK.md`, `scripts/replicate_artifacts.py`, `src/storage/replica.py`, `tests/unit/test_artifact_replica.py`) y 1 modificado (`tests/unit/test_local_filesystem_store.py`, una línea que exime `src/storage/replica.py` de la prueba de aislamiento). El árbol de la fusión (`73f03e101dc995d773195bda3c6f0e89c9754128`) **coincide con el del segundo padre**.
+- **Cierre local verificado**: `main` local avanzó por fast-forward hasta el merge commit y `origin/main` apunta a él.
+
+### Alcance de PR-1b
+
+- **`ARTIFACT_STORAGE_DECISION.md` §8** es la fuente de verdad (PR-1b: «Réplica verificada del almacén y auditoría por re-hash»; depende de D11, con D18 resuelta); el contrato no se modificó. **PR-7** (entrenadores que publican artefactos B1 y metadatos) **no se implementó**: depende de D11 y D15 y de los puntos de parada de §9.
+- **`src/storage/replica.py`**: `replicate` verifica en el origen cada clave antes de escribir y publica **al final** un manifiesto canónico (claves y tamaños, sin marcas de tiempo); `audit` es de solo lectura y devuelve OK, MISSING, CORRUPT, UNAVAILABLE o INVALID por clave; `restore` exige una auditoría recuperable, copia, relee el destino y compara los bytes. Ningún blob existente se sobrescribe (publicación con `os.link`, escritura única).
+- **`scripts/replicate_artifacts.py`** (`replicate|audit|restore`, uso manual, `--max-blob-bytes` obligatorio, `restore` con destino explícito; códigos 0, 2 y 4) y **`ARTIFACT_REPLICA_RUNBOOK.md`** (cómo repetir la prueba sintética, opciones A y B para D11).
+- **Límites declarados**: `independent_medium_verified` es siempre `False`; el almacén no tiene listado, así que las claves a proteger las aporta quien llama y la **clave del manifiesto debe guardarse fuera de la réplica** (por ejemplo, en Git); `restore` no copia el propio manifiesto al destino; una restauración parcial deja blobs válidos y se informa como incompleta.
+
+### Restauración sintética verificada
+
+- Con almacenes sintéticos en directorios temporales (nunca `data/`): replicar, retirar el origen, auditar y restaurar en un almacén nuevo devuelve los mismos bytes; el ciclo es idempotente y la clave del manifiesto es determinista.
+- **Réplica ausente, incompleta o corrupta no es recuperable y no escribe nada**: blob ausente, truncado, con un bit cambiado o con bytes añadidos; manifiesto ausente, corrupto o inválido; blob sustituido por un symlink; sin directorio de blobs; raíz inexistente. El destino queda idéntico, sin archivos ni directorios.
+- **Un blob que cambia entre la auditoría y la restauración** (borrado, un bit cambiado, truncado o sustituido por otro blob válido) termina como `ReplicaIncompleteError` (salida 4): la víctima no llega al destino y los blobs escritos coinciden con su clave. Lo garantiza la verificación de hash en cada lectura. Esta comprobación se hizo en la revisión con una sonda sintética; **no hay una prueba comprometida específica** para este caso.
+- **Nunca se sobrescribe**: un blob distinto bajo la misma clave en el destino se informa como incompleto y conserva sus bytes e inode; con el blob válido ya presente no se reescribe.
+
+### Validación
+
+- **Suite completa local sobre `d55909e776d901cc359b3d16b76c51369089b987`**, cuyo árbol es el de la fusión: **3979 aprobadas, 0 fallidas y 20 omitidas** (40 pruebas nuevas en `tests/unit/test_artifact_replica.py`), con la base real y `data/backups/` bloqueados, incluidos los subprocesos (mismo procedimiento que en §0.58).
+- **Sin checks de CI**: el repositorio no tiene workflows y el PR no mostraba checks. La evidencia es la suite local y la revisión de solo lectura con sondas sintéticas.
+- **No se repitieron pruebas** al sincronizar `main` ni para este cierre.
+
+### Pendiente y fuera del alcance
+
+- **D11 sigue abierto**: una restauración sintética prueba el procedimiento y la integridad de los bytes, pero no que el medio de la réplica sea físicamente independiente del equipo. Se cierra solo al verificar una recuperación desde un medio independiente (opción A, volumen externo cifrado en un dispositivo distinto, o B, almacenamiento remoto privado de terceros ligado a D1/D23); la elección del medio es del propietario y no se tomó.
+- **PR-7 sigue pendiente** de las decisiones de §9 (D11, D15, D1, obligatoriedad del modo gobernado, circularidad del hash, metadatos de inferencia v2).
+- **Requiere código**: prueba comprometida del cambio de un blob entre auditoría y restauración; cálculo de la clausura de claves de un paquete de modelo; retención (D10); deuda D-3 y MLB.
+- **`ELEGIBLE` sigue exigiendo una carga segura aparte.** El entrenamiento real y el Tramo 5A **siguen BLOQUEADOS**; la fusión no los autoriza.
+- **No se usaron datos reales**, no se publicó en el almacén real y no se tocaron `data/engine.db` ni los respaldos.
+
 ---
 
 ## 0. CIERRE FORMAL DE FASE 2 (2026-07-26)
